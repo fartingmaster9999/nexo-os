@@ -103,8 +103,8 @@ Browser tests need `npx playwright install` once. With `PW_CHANNEL=chrome`, the 
 
 ## Known limitations
 
-- Tested in Chrome, Firefox and Playwright's WebKit on Windows. Safari itself, on a Mac or an iPhone, has not been
-  tested. Dragging files could not be tested in WebKit, because its Windows version has no custom drag data.
+- Tested in Chromium, Firefox and Playwright's WebKit, on Windows and Linux. Safari itself, on a Mac or an iPhone,
+  has not been tested. The file dragging tests skip WebKit on Windows, which has no custom drag data.
 - Many websites refuse to be embedded, so the Browser app cannot show them. It offers a real tab instead.
 - The terminal runs a small set of built-in commands. It cannot run programs or reach a network.
 - `grep` matches plain text, not regular expressions, and there is no shell scripting.
