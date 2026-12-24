@@ -24,6 +24,9 @@ for (const [name, url, dir] of builds) {
     const dock = page.getByRole('navigation', { name: 'Dock' });
     await expect(dock).toBeVisible();
     await page.mouse.click(700, 500);
+    // Playwright's own Chromium has no way to ask the user, so it needs the answer beforehand. The
+    // headers are still tested: a permission they turn off cannot be granted.
+    if (browserName === 'chromium') await context.grantPermissions(['clipboard-write'], { origin: url });
     // Copy as an app does, right after a click, then paste as a person does. WebKit has no clipboard
     // of its own here: it would overwrite the one of whoever runs this.
     if (browserName !== 'webkit') await page.evaluate(() => navigator.clipboard.writeText('copied.example'));

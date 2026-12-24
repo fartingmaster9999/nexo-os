@@ -4,7 +4,8 @@ export default defineConfig({
   testDir: 'tests/e2e',
   outputDir: 'test-results',
   fullyParallel: true,
-  workers: 6,
+  // CI machines are small. With too many browsers at once, WebKit cannot draw steadily enough to click.
+  workers: process.env.CI ? 2 : 6,
   timeout: 20_000,
   expect: { timeout: 4_000 },
   reporter: [['list']],
@@ -20,8 +21,8 @@ export default defineConfig({
     // Set PW_CHANNEL=chrome to use an installed browser instead of Playwright's own.
     { name: 'chromium', use: { channel: process.env.PW_CHANNEL } },
     // Slower to start and to draw, above all when everything runs at once.
-    { name: 'firefox', use: { browserName: 'firefox' }, timeout: 45_000 },
-    { name: 'webkit', use: { browserName: 'webkit' }, timeout: 45_000 },
+    { name: 'firefox', use: { browserName: 'firefox', actionTimeout: 15_000 }, timeout: 45_000 },
+    { name: 'webkit', use: { browserName: 'webkit', actionTimeout: 15_000 }, timeout: 45_000 },
   ],
   webServer: { command: 'node tests/e2e/servers.mjs', url: 'http://127.0.0.1:4275/__ready', reuseExistingServer: false, timeout: 60_000 },
 });
