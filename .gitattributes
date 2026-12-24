@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Released builds are pinned by hash, so they must be stored byte for byte.
+dist/** -text
+*.woff2 binary
+*.png binary

@@ -1,0 +1,75 @@
+import { useEffect } from 'react';
+import { startSettings, useSettings } from '@/system/settings';
+import { startSessionSaver } from '@/system/session';
+import { IconDefs } from '@/ui/app-icons';
+import { DialogLayer, SHELL_SCOPE } from '@/ui/dialog';
+import { MenuLayer } from '@/ui/menu';
+import { wmActions } from '@/wm/store';
+import { DesktopSurface, Wallpaper } from './Desktop';
+import { Dock } from './Dock';
+import { Overview } from './Overview';
+import { SnapPreview, SuspendScreen, Switcher, Toasts } from './Overlays';
+import { startShortcuts } from './shortcuts';
+import { TopPanel } from './TopPanel';
+import { WindowLayer } from './WindowLayer';
+
+const PANEL = 32;
+const COMPACT_DOCK = 60;
+export const COMPACT_WIDTH = 720;
+
+/** Work area: what is left of the viewport once the panel and dock have taken their share. */
+export function workArea(width: number, height: number, dock: { position: 'left' | 'bottom'; icon: number; autohide: boolean }) {
+  const compact = width < COMPACT_WIDTH;
+  if (compact) return { compact, area: { x: 0, y: PANEL, width, height: height - PANEL - COMPACT_DOCK } };
+  const thickness = dock.icon + 16;
+  const left = dock.position === 'left' && !dock.autohide ? thickness : 0;
+  const bottom = dock.position === 'bottom' && !dock.autohide ? thickness + 16 : 0;
+  return { compact, area: { x: left, y: PANEL, width: width - left, height: height - PANEL - bottom } };
+}
+
+export function syncArea(): void {
+  const s = useSettings.getState();
+  const { area, compact } = workArea(innerWidth, innerHeight, { position: s.dockPosition, icon: s.dockIconSize, autohide: s.dockAutohide });
+  wmActions.setArea(area, compact);
+}
+
+export function Shell() {
+  const nightLight = useSettings((s) => s.nightLight);
+  useEffect(() => {
+    const stops = [startSettings(), startSessionSaver(), startShortcuts(), useSettings.subscribe(syncArea)];
+    addEventListener('resize', syncArea);
+    const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards()) e.preventDefault(); };
+    addEventListener('beforeunload', warn);
+    // Files dropped anywhere unexpected would otherwise navigate the whole page away.
+    const swallow = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    addEventListener('dragover', swallow);
+    addEventListener('drop', swallow);
+    return () => {
+      stops.forEach((stop) => stop());
+      removeEventListener('resize', syncArea);
+      removeEventListener('beforeunload', warn);
+      removeEventListener('dragover', swallow);
+      removeEventListener('drop', swallow);
+    };
+  }, []);
+
+  return (
+    // The browser's own menu breaks the illusion everywhere except text fields, where it is useful.
+    <div className="contents" onContextMenu={(e) => { if (!(e.target as Element).closest('input,textarea,.selectable')) e.preventDefault(); }}>
+      <IconDefs />
+      <Wallpaper />
+      <DesktopSurface />
+      <SnapPreview />
+      <Overview />
+      <WindowLayer />
+      <Dock />
+      <TopPanel />
+      <Toasts />
+      <Switcher />
+      <DialogLayer scope={SHELL_SCOPE} />
+      <MenuLayer />
+      {nightLight && <div aria-hidden className="pointer-events-none fixed inset-0 z-[120] bg-[#ff8a1f] opacity-24 mix-blend-multiply" />}
+      <SuspendScreen />
+    </div>
+  );
+}

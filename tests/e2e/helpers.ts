@@ -1,0 +1,67 @@
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
+
+export class Desktop {
+  constructor(readonly page: Page) {}
+  readonly errors: string[] = [];
+
+  async open(url = './') {
+    this.page.on('pageerror', (e) => this.errors.push(e.message));
+    this.page.on('console', (m) => { if (m.type() === 'error') this.errors.push(m.text()); });
+    await this.page.goto(url);
+    await this.ready();
+  }
+  async ready() {
+    await expect(this.page.getByRole('navigation', { name: 'Dock' })).toBeVisible();
+    await expect(this.page.locator('#boot')).toHaveCount(0);
+  }
+  dock(name: string): Locator {
+    return this.page.getByRole('navigation', { name: 'Dock' }).getByRole('button', { name: new RegExp(`^${name}(,|$)`) });
+  }
+  window(app: string): Locator {
+    return this.page.locator(`.window[data-app="${app}"]:not([data-closing="true"])`);
+  }
+  async launch(name: string, app: string): Promise<Locator> {
+    await this.dock(name).click();
+    const w = this.window(app).last();
+    await expect(w).toHaveAttribute('data-focused', 'true');
+    await expect(w.getByRole('status', { name: /^Loading/ })).toHaveCount(0);
+    return w;
+  }
+  /** Bounds once any running animation has finished. */
+  async settled(w: Locator) {
+    let last = '';
+    await expect.poll(async () => {
+      const now = JSON.stringify(await w.boundingBox());
+      const same = now === last;
+      last = now;
+      return same;
+    }, { intervals: [80] }).toBe(true);
+    return JSON.parse(last) as { x: number; y: number; width: number; height: number };
+  }
+  async drag(from: { x: number; y: number }, to: { x: number; y: number }, release = true) {
+    await this.page.mouse.move(from.x, from.y);
+    await this.page.mouse.down();
+    await this.page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
+    await this.page.mouse.move(to.x, to.y, { steps: 4 });
+    if (release) await this.page.mouse.up();
+  }
+  /** Type into the terminal and wait for the prompt to come back. */
+  async shell(w: Locator, line: string) {
+    await this.page.keyboard.type(line);
+    await this.page.keyboard.press('Enter');
+    await expect.poll(async () => (await this.screen(w)).trimEnd().endsWith('$')).toBe(true);
+  }
+  screen(w: Locator): Promise<string> {
+    return w.locator('.xterm-rows').innerText().then((t) => t.replace(/\u00a0/g, ' '));
+  }
+}
+
+export const test = base.extend<{ os: Desktop }>({
+  os: async ({ page }, use) => {
+    const os = new Desktop(page);
+    await os.open();
+    await use(os);
+    expect(os.errors, 'browser console errors').toEqual([]);
+  },
+});
+export { expect };

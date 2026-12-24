@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="description" content="NexoOS is a desktop environment that runs entirely in your browser." />
+    <meta name="theme-color" content="#06080c" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>NexoOS</title>
+    <style>
+      html { background: #06080c; }
+      #boot { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; justify-items: center; gap: 28px; background: #06080c; color: #e9edf4; font: 500 13px system-ui, sans-serif; transition: opacity 0.35s; }
+      #boot.done { opacity: 0; pointer-events: none; }
+      #boot i { position: relative; width: 120px; height: 2px; overflow: hidden; background: #ffffff1c; }
+      #boot i::after { content: ''; position: absolute; inset: 0; width: 40%; background: #2589ff; animation: b 1s ease-in-out infinite alternate; }
+      #boot-status { min-height: 1.4em; margin: 0; max-width: 40ch; text-align: center; color: #a3adbd; }
+      @keyframes b { to { transform: translateX(150%); } }
+      @media (prefers-reduced-motion: reduce) { #boot i::after { animation: none; width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="boot">
+      <svg width="72" height="72" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V6.2L8 3v18zM16 21V3h5v14.800L16 21z" fill="#e9edf4" /><path d="M8 3h2.600L16 13.500V21h-2.600L8 10.500z" fill="#2589ff" /></svg>
+      <i></i>
+      <p id="boot-status" role="status"></p>
+    </div>
+    <noscript>NexoOS needs JavaScript to run.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
