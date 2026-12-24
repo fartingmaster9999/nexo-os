@@ -51,7 +51,9 @@
     "release": "node scripts/release.mjs",
     "verify:builds": "node scripts/verify-builds.mjs",
     "headers:nginx": "node scripts/nginx-headers.mjs",
-    "check": "npm run typecheck && npm run lint && node scripts/notices.mjs --check && npm run test"
+    "headers:vercel": "node scripts/vercel-config.mjs",
+    "verify:staging": "node scripts/verify-staging.mjs",
+    "check": "npm run typecheck && npm run lint && node scripts/notices.mjs --check && node scripts/vercel-config.mjs --check && npm run test"
   },
   "nexo": {
     "cdnBase": "https://cdn.jsdelivr.net/gh/fartingmaster9999/nexo-os@v{version}/dist/"

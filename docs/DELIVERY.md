@@ -81,6 +81,7 @@ particular, nothing in a page can stop other sites from framing it. Every build 
 | Host | What to do |
 | --- | --- |
 | Cloudflare Pages, Netlify | Nothing. They read `dist/_headers` |
+| Vercel | Nothing. It reads the committed `vercel.json`, which is for the self-hosted build only. See [Staging](STAGING.md) |
 | nginx | `npm run -s headers:nginx > nexo-headers.conf`, and `include` it in the `server` block |
 | Anything else | Copy the rules from `headers` in `dist/release.json` |
 

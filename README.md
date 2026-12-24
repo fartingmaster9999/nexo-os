@@ -100,6 +100,7 @@ Browser tests need `npx playwright install` once. With `PW_CHANNEL=chrome`, the 
 
 - [Architecture](docs/ARCHITECTURE.md): how the layers fit, and how to add an app
 - [Delivery](docs/DELIVERY.md): hosting, the CDN, offline support and releases
+- [Staging](docs/STAGING.md): a private test copy on Vercel, and how to check it
 
 ## Known limitations
 
