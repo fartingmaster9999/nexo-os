@@ -1,5 +1,6 @@
 import { FilePlus, FolderPlus, Image as ImageIcon, LayoutGrid, Settings, SquareTerminal } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { isTap } from '@/lib/pointer';
 import { DESKTOP, HOME } from '@/fs/path';
 import type { FsEntry } from '@/fs/types';
 import { hasDraggedPaths, hasHostFiles, readDraggedPaths, startPathDrag } from '@/system/drag';
@@ -274,7 +275,7 @@ function DesktopIcon({ entry, cell, origin, selected, onSelect, onDragStart, onM
         if (e.button === 0) onSelect(e.ctrlKey || e.shiftKey);
       }}
       onDoubleClick={() => void openPath(entry.path)}
-      onClick={(e) => { if ((e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') void openPath(entry.path); }}
+      onClick={(e) => { if (isTap(e)) void openPath(entry.path); }}
       onContextMenu={onMenu} onDragStart={onDragStart}
       onDragOver={(e) => { if (folder && hasDraggedPaths(e)) { e.preventDefault(); e.stopPropagation(); setOver(true); } }}
       onDragLeave={() => setOver(false)}

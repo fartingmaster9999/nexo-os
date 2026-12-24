@@ -69,6 +69,99 @@ test('erasing really does start over', async ({ os, page }) => {
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))).toBe('#2589ff');
 });
 
+test('erasing reaches every file, folder, setting and open tab', async ({ os, page, context }) => {
+  await page.evaluate(() => { localStorage.setItem('someone.else', 'keep'); });
+  await page.evaluate(() => new Promise((resolve) => { const r = indexedDB.open('someone-else', 1); r.onsuccess = () => { r.result.close(); resolve(null); }; }));
+  const term = await os.launch('Terminal', 'terminal');
+  await expect.poll(() => os.screen(term)).toContain('$');
+  await os.shell(term, 'echo top > /top.txt; mkdir -p /custom/deep /home/other; echo x > /custom/deep/file; echo y > /home/other/file; echo z > ~/Documents/Notes/secret.md; echo e > /etc/extra; mkdir ~/Desktop/mine');
+
+  // A second tab, with an unsaved document and a note, about to write both back.
+  const other = await context.newPage();
+  await other.goto('http://127.0.0.1:4273/');
+  const dock = other.getByRole('navigation', { name: 'Dock' });
+  await dock.getByRole('button', { name: /^Text Editor/ }).click();
+  await other.getByLabel('Contents of Untitled').fill('unsaved');
+  await dock.getByRole('button', { name: /^Notes/ }).click();
+  await other.getByLabel('Note text').fill('stale note');
+  const asked: string[] = [];
+  other.on('dialog', (d) => { asked.push(d.type()); void d.accept(); });
+
+  await page.bringToFront();
+  const w = await os.launch('Settings', 'settings');
+  await w.getByRole('radio', { name: 'Amber' }).click();
+  await w.getByRole('button', { name: 'Storage' }).click();
+  await w.getByRole('button', { name: 'Erase…' }).click();
+  await Promise.all([page.waitForEvent('load'), other.waitForEvent('load'), w.getByRole('button', { name: 'Erase everything' }).click()]);
+  await os.ready();
+  await expect(dock).toBeVisible();
+  expect(asked).toEqual([]);
+  await expect(other.locator('.window')).toHaveCount(0);
+  await other.close(); // saves its session on the way out
+  await page.waitForTimeout(700); // longer than the note's autosave delay
+
+  await expect(page.locator('.window')).toHaveCount(0);
+  const again = await os.launch('Terminal', 'terminal');
+  await expect.poll(() => os.screen(again)).toContain('$');
+  await os.shell(again, 'clear');
+  await os.shell(again, 'find /');
+  expect((await os.screen(again)).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/')).sort()).toEqual([
+    '/', '/etc', '/etc/os-release', '/home', '/home/nexo', '/home/nexo/.trash', '/home/nexo/Desktop', '/home/nexo/Desktop/Welcome.md', '/home/nexo/Documents', '/home/nexo/Documents/Notes', '/home/nexo/Documents/Notes/First note.md', '/home/nexo/Downloads', '/home/nexo/Pictures', '/tmp',
+  ]);
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))).toBe('#2589ff');
+  expect(await page.evaluate(() => localStorage.getItem('nexo.settings'))).toBeNull();
+  // Data that is not NexoOS's stays.
+  expect(await page.evaluate(() => localStorage.getItem('someone.else'))).toBe('keep');
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name).sort())).toEqual(['nexo-os-fs', 'someone-else']);
+});
+
+test('a tab that never hears about the erase still cannot bring anything back', async ({ os, page, context }) => {
+  const other = await context.newPage();
+  await other.addInitScript(() => { class Deaf { postMessage() {} close() {} } Object.assign(window, { BroadcastChannel: Deaf }); });
+  await other.goto('http://127.0.0.1:4273/');
+  await other.getByRole('navigation', { name: 'Dock' }).getByRole('button', { name: /^Notes/ }).click();
+  await expect(other.getByLabel('Note text')).toHaveValue(/First note/);
+  await page.bringToFront();
+  const w = await os.launch('Settings', 'settings');
+  await w.getByRole('button', { name: 'Storage' }).click();
+  await w.getByRole('button', { name: 'Erase…' }).click();
+  await Promise.all([page.waitForEvent('load'), w.getByRole('button', { name: 'Erase everything' }).click()]);
+  await os.ready();
+  // Its first attempt to save is refused, and makes it restart too.
+  await Promise.all([other.waitForEvent('load'), other.getByLabel('Note text').fill('stale note')]);
+  await expect(other.locator('.window')).toHaveCount(0);
+  const term = await os.launch('Terminal', 'terminal');
+  await expect.poll(() => os.screen(term)).toContain('$');
+  await os.shell(term, 'cat ~/Documents/Notes/*.md');
+  expect(await os.screen(term)).toContain('Notes are plain Markdown');
+  expect(await os.screen(term)).not.toContain('stale');
+});
+
+test('files drag from anywhere on the disk, and drags from other pages are ignored', async ({ os, page, browserName }) => {
+  const term = await os.launch('Terminal', 'terminal');
+  await expect.poll(() => os.screen(term)).toContain('$');
+  await os.shell(term, 'echo hi > /top.txt; cd /');
+  await os.shell(term, 'open /');
+  const files = os.window('files');
+  await expect(files.getByRole('option', { name: 'top.txt' })).toBeVisible();
+
+  // What a hostile page would have to offer: the right type, and a guess at real paths.
+  const forged = await page.evaluateHandle(() => { const d = new DataTransfer(); d.setData('application/x-nexo-paths', JSON.stringify(['/home/nexo/Desktop/Welcome.md', '/top.txt'])); return d; });
+  for (const type of ['dragenter', 'dragover', 'drop']) await os.dock('Trash').dispatchEvent(type, { dataTransfer: forged });
+  await files.getByRole('option', { name: 'tmp' }).dispatchEvent('drop', { dataTransfer: forged });
+  await page.waitForTimeout(300);
+  await expect(os.dock('Trash')).toHaveAccessibleName('Trash, empty');
+  await expect(files.getByRole('option', { name: 'top.txt' })).toBeVisible();
+
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'WebKit on Windows drops custom drag data, on any page');
+  await files.getByRole('option', { name: 'top.txt' }).dragTo(files.getByRole('option', { name: 'tmp' }));
+  await expect(files.getByRole('option', { name: 'top.txt' })).toHaveCount(0);
+  await os.launch('Terminal', 'terminal');
+  await os.shell(term, 'clear');
+  await os.shell(term, 'ls /tmp');
+  expect(await os.screen(term)).toMatch(/top\.txt/);
+});
+
 test('the terminal and local pages cannot run code in the desktop', async ({ os, page }) => {
   const term = await os.launch('Terminal', 'terminal');
   await expect.poll(() => os.screen(term)).toContain('$');

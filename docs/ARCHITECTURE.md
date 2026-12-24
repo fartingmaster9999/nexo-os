@@ -6,7 +6,8 @@ src/shell/     What you see: panel, dock, desktop, windows, overview
 src/system/    Services: settings, launching, sessions, notifications, file actions
 src/wm/        Window manager            src/fs/   Virtual filesystem
 src/ui/        Menus, dialogs, icons     src/theme/ Colors, type, wallpapers
-delivery/      Build plugin, CDN loader and service worker
+delivery/      Build plugin, CDN loader, service worker and security headers
+scripts/       Building, checking and releasing
 ```
 
 Dependencies point downward. `wm/core.ts`, `wm/geometry.ts` and all of `fs/` know nothing about React
@@ -34,11 +35,20 @@ and path, and reports failures as an `FsError` with a code such as `ENOENT` or `
 
 Beneath it is an `FsDriver`, which only has to run atomic transactions over records:
 
-- `IdbDriver` stores data in IndexedDB.
+- `IndexedDbDriver` stores data in IndexedDB.
 - `MemoryDriver` is used in tests, and when the browser blocks storage. The user is then warned.
 
-Every change is one transaction, so a failed copy leaves nothing behind. Changes are announced to other
-tabs over a `BroadcastChannel`.
+Every change is one transaction, so a failed copy leaves nothing behind. Restoring a backup is one too
+(`plant`): the whole file is checked first, and then everything is written or nothing is.
+
+Changes are announced to other tabs over a `BroadcastChannel`. Messages are only hints to look again: anything
+that is not a list of valid paths is dropped, and what a tab shows always comes from the disk.
+
+**Erasing** cannot rely on other tabs cooperating. The disk has an epoch, a random value that every write checks
+inside its own transaction. Erasing empties the stores and changes the epoch in one transaction, so a tab from
+before gets `ESTALE` for any later write and restarts. Settings and the session in `localStorage` are guarded by
+a copy of the same value. This empties the database rather than deleting it, because any open tab can block a
+deletion.
 
 Nodes have an `id` that survives renames and a `rev` that rises with every change. A future sync engine
 can compare those without guessing from paths. No sync exists today.
@@ -64,6 +74,9 @@ The component receives `args` and uses `system/window-api.tsx`:
 - `useCloseGuard()` can stop the window closing.
 - `HeaderBar` places content in the title bar.
 
+Give the folder the same name as the `id`. Each app is built as one file that imports nothing but the core, and the
+build stops if that is not so, because the CDN fallback depends on it. See [Delivery](DELIVERY.md).
+
 The dock, launcher, search, "Open with" and `open` in the terminal all read the registry. A crash or
 failed download is contained in that window, which offers a retry.
 
@@ -81,7 +94,10 @@ Never forward commands to a shared Nexo backend.
 - File contents are shown as text or images. HTML files open in an `iframe` with an empty `sandbox`:
   no scripts and no access to the desktop.
 - Web pages are sandboxed without `allow-same-origin`, so they cannot reach NexoOS or its storage.
-- Imported backups are treated as untrusted and go through the same path checks as everything else.
+- Imported backups are treated as untrusted. Every entry is checked before the first one is written.
+- Files dragged inside NexoOS are identified by a random, single-use ticket. The paths stay in the page, so
+  another site can neither read them nor invent them.
+- Browsers enforce most of this through headers, which [Delivery](DELIVERY.md) lists.
 - There is no backend, no telemetry and no secret in this repository.
 
 Everything on one origin shares storage. Host NexoOS on an origin of its own, so that other pages there
@@ -91,6 +107,6 @@ cannot read a user's files.
 
 | Where | Covers |
 | --- | --- |
-| `tests/unit` | Window logic, filesystem, shell, calculator, CDN rules |
-| `tests/integration` | Sessions, launching and backup across layers |
-| `tests/e2e` | The production build in a browser: windows, files, settings, phone layout, axe accessibility checks, and CDN outage, tampering and offline use |
+| `tests/unit` | Window logic, filesystem, shell, calculator, CDN and header rules, and the service worker under faults |
+| `tests/integration` | Sessions, launching, backup, erasing and dragging across layers, and the release script in scratch repositories |
+| `tests/e2e` | The production build in a browser: windows, files, settings, phone layout, axe accessibility checks, and CDN outage, tampering, upgrades and offline use |

@@ -2,14 +2,19 @@ import { createRoot } from 'react-dom/client';
 import '@/theme/index.css';
 import { startDelivery } from '@/lib/delivery';
 import { Shell, syncArea } from '@/shell/Shell';
-import { mountFilesystem } from '@/system/filesystem';
+import { restart } from '@/system/erase';
+import { mountFilesystem, vfs } from '@/system/filesystem';
 import { launch } from '@/system/launch';
 import { notify } from '@/system/notifications';
 import { restoreSession } from '@/system/session';
+import { storage } from '@/system/settings';
 import { errorText } from '@/fs/errors';
 
 async function boot(): Promise<void> {
   const { firstRun, persistent } = await mountFilesystem();
+  // Another tab may erase everything at any moment, including while this one was starting.
+  vfs().onReset = restart;
+  if (storage.isStale()) return restart();
   syncArea();
   const restored = restoreSession();
   createRoot(document.getElementById('root')!).render(<Shell />);
@@ -29,7 +34,7 @@ declare global {
   interface Window { __nexoBooted?: boolean }
 }
 
-// The CDN loader can fall back to the local copy while a slow CDN is still answering.
+// The CDN loader commits to one source before running anything, so this only guards against misuse.
 if (!window.__nexoBooted) {
   window.__nexoBooted = true;
   boot().catch((error: unknown) => {

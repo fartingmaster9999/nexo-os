@@ -1,5 +1,4 @@
 @import 'tailwindcss';
-@import './fonts.css';
 
 @theme {
   --font-sans: 'Google Sans', 'Inter', system-ui, sans-serif;

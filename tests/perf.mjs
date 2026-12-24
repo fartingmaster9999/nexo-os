@@ -21,6 +21,7 @@ const zipped = async (names) => {
 };
 const assets = (await readdir(`${root}dist/assets`)).map((name) => `assets/${name}`);
 report['Core JS + CSS, gzip'] = await zipped(release.core);
+// Every app is one script: all styles are part of the core.
 report['Terminal, on first open, gzip'] = await zipped(assets.filter((a) => /TerminalApp/.test(a)));
 report['Other apps in total, gzip'] = await zipped(assets.filter((a) => /App-/.test(a) && !/TerminalApp/.test(a)));
 

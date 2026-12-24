@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { evaluate, formatResult, groupDigits } from '@/apps/calculator/evaluate';
 import { COLS, newGame, tick, turn } from '@/apps/arcade/circuit';
@@ -32,10 +33,25 @@ describe('browser address bar', () => {
   });
 });
 
+describe('opening NexoOS inside itself', () => {
+  it.each(['https://os.example', 'http://os.example', 'http://os.example/a?b#c', 'HTTP://OS.EXAMPLE', 'os.example', 'os.example:443', 'http://os.example:443/', 'https://os.example.', 'http://user@os.example/'])('refuses %s', (address) => {
+    expect(parseAddress(address, 'https://os.example')).toMatchObject({ kind: 'error', message: expect.stringContaining('inside itself') });
+  });
+  it('also when NexoOS itself is on http or another port', () => {
+    expect(parseAddress('http://127.0.0.1:5273/', 'http://127.0.0.1:5273').kind).toBe('error');
+    expect(parseAddress('https://os.example:8443', 'https://os.example:8443').kind).toBe('error');
+  });
+  it.each(['http://os.example.com', 'http://sub.os.example', 'https://os.example:8443', 'http://notos.example'])('still opens %s', (address) => {
+    expect(parseAddress(address, 'https://os.example').kind).toBe('web');
+  });
+});
+
 describe('registry', () => {
   it('has unique ids and sane sizes', () => {
     expect(new Set(APPS.map((a) => a.id)).size).toBe(APPS.length);
     for (const a of APPS) expect(a.size.width >= a.minSize.width && a.size.height >= a.minSize.height, a.id).toBe(true);
+    // The build finds each app's code by this folder name. See delivery/plugin.ts.
+    for (const a of APPS) expect(existsSync(`src/apps/${a.id}`), a.id).toBe(true);
     for (const id of DEFAULT_SETTINGS.pinned) expect(APPS.some((a) => a.id === id), id).toBe(true);
   });
   it('ranks search and maps file types', () => {

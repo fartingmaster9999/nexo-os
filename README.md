@@ -10,10 +10,10 @@ It is a desktop environment, not an operating system kernel. The terminal is a s
 
 ## Run it
 
-Needs Node 22 or newer.
+Needs Node 22.18 or newer.
 
 ```sh
-npm install
+npm ci
 npm run dev        # http://127.0.0.1:5273
 ```
 
@@ -43,7 +43,7 @@ npm run preview    # http://127.0.0.1:4273
 | --- | --- |
 | Files | Browse, search, rename, copy, move, trash and restore. Import from and download to your computer |
 | Terminal | Simulated shell on the same files, with pipes, redirection, variables, globs, history and completion |
-| Text Editor | Find and replace, unsaved-work protection, and a warning when a file changes elsewhere |
+| Text Editor | Plain text editing with line and column, unsaved-work protection, and a warning when a file changes elsewhere |
 | Notes | Autosaving notes, stored as ordinary text files |
 | Calculator | Expressions with a real parser (never `eval`), history and keyboard entry |
 | Browser | Opens sites that allow embedding, and HTML files from your disk, in a sandbox |
@@ -85,27 +85,32 @@ The Browser app loads the address you type directly from that site, which sees a
 
 | Command | Purpose |
 | --- | --- |
-| `npm run check` | Type check, lint, unit and integration tests |
-| `npm run test:e2e` | Browser tests, including CDN failure and offline use |
+| `npm run check` | Type check, lint, license notices, unit and integration tests |
+| `npm run test:e2e` | Browser tests in Chromium, including CDN failure, upgrades and offline use |
+| `npm run test:e2e:all` | The same in Chromium, Firefox and WebKit |
 | `npm run perf` | Measure the build in `dist/` |
 | `npm run build` | Self-hosted production build |
 | `npm run build:cdn` | Build that loads its code from the pinned CDN release |
+| `npm run verify:builds` | Make both builds twice, and check that they are complete and identical |
+| `npm run headers:nginx` | Print nginx rules with the security headers for the build in `dist/` |
 | `npm run release` | Tag a release locally. Publishes nothing |
 | `npm run notices` | Refresh third-party notices after changing dependencies |
 
-Browser tests need `npx playwright install chromium` once, or `PW_CHANNEL=chrome` to use installed Chrome.
+Browser tests need `npx playwright install` once. With `PW_CHANNEL=chrome`, the Chromium tests use installed Chrome.
 
 - [Architecture](docs/ARCHITECTURE.md): how the layers fit, and how to add an app
 - [Delivery](docs/DELIVERY.md): hosting, the CDN, offline support and releases
 
 ## Known limitations
 
-- Tested in Chrome. Firefox and Safari have not been tested.
+- Tested in Chrome, Firefox and Playwright's WebKit on Windows. Safari itself, on a Mac or an iPhone, has not been
+  tested. Dragging files could not be tested in WebKit, because its Windows version has no custom drag data.
 - Many websites refuse to be embedded, so the Browser app cannot show them. It offers a real tab instead.
 - The terminal runs a small set of built-in commands. It cannot run programs or reach a network.
 - `grep` matches plain text, not regular expressions, and there is no shell scripting.
 - Two tabs share files but not windows. The last tab to change its layout decides what is restored.
 - There is no sync between devices.
+- The Text Editor has no find and replace.
 
 ## License
 

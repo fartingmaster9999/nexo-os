@@ -1,4 +1,7 @@
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type ConsoleMessage, type Locator, type Page } from '@playwright/test';
+
+/** WebKit reports a hint meant for Android keyboards as an error. Everything else counts. */
+export const isError = (m: ConsoleMessage) => m.type() === 'error' && m.text() !== 'Viewport argument key "interactive-widget" not recognized and ignored.';
 
 export class Desktop {
   constructor(readonly page: Page) {}
@@ -6,7 +9,7 @@ export class Desktop {
 
   async open(url = './') {
     this.page.on('pageerror', (e) => this.errors.push(e.message));
-    this.page.on('console', (m) => { if (m.type() === 'error') this.errors.push(m.text()); });
+    this.page.on('console', (m) => { if (isError(m)) this.errors.push(m.text()); });
     await this.page.goto(url);
     await this.ready();
   }
@@ -30,12 +33,13 @@ export class Desktop {
   /** Bounds once any running animation has finished. */
   async settled(w: Locator) {
     let last = '';
+    let still = 0;
     await expect.poll(async () => {
       const now = JSON.stringify(await w.boundingBox());
-      const same = now === last;
+      still = now === last ? still + 1 : 0;
       last = now;
-      return same;
-    }, { intervals: [80] }).toBe(true);
+      return still;
+    }, { intervals: [80] }).toBeGreaterThanOrEqual(3);
     return JSON.parse(last) as { x: number; y: number; width: number; height: number };
   }
   async drag(from: { x: number; y: number }, to: { x: number; y: number }, release = true) {
@@ -48,6 +52,10 @@ export class Desktop {
   /** Type into the terminal and wait for the prompt to come back. */
   async shell(w: Locator, line: string) {
     await this.page.keyboard.type(line);
+    // Until the line shows, the screen still ends with the old prompt.
+    const flat = (text: string) => text.replace(/\s/g, '');
+    const typed = flat(line.split('\t').at(-1)!); // Tab rewrites what came before it
+    await expect.poll(async () => flat(await this.screen(w)).endsWith(typed), `typed: ${line}`).toBe(true);
     await this.page.keyboard.press('Enter');
     await expect.poll(async () => (await this.screen(w)).trimEnd().endsWith('$')).toBe(true);
   }

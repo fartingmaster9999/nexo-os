@@ -1,6 +1,6 @@
 export type FsErrorCode =
   | 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'EISDIR' | 'ENOTEMPTY'
-  | 'EINVAL' | 'ENOSPC' | 'EACCES' | 'ENAMETOOLONG' | 'EFBIG' | 'EIO';
+  | 'EINVAL' | 'ENOSPC' | 'EACCES' | 'ENAMETOOLONG' | 'EFBIG' | 'ESTALE' | 'EIO';
 
 const MESSAGES: Record<FsErrorCode, string> = {
   ENOENT: 'No such file or directory',
@@ -13,6 +13,7 @@ const MESSAGES: Record<FsErrorCode, string> = {
   EACCES: 'Permission denied',
   ENAMETOOLONG: 'File name too long',
   EFBIG: 'File too large',
+  ESTALE: 'NexoOS was erased in another tab',
   EIO: 'Input/output error',
 };
 

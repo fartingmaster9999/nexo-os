@@ -6,27 +6,105 @@ NexoOS is static files. Every URL is relative, so `dist/` works from any folder 
 
 **Self-hosted** (`npm run build`). Everything comes from your server. This is the simplest choice.
 
-**CDN** (`npm run build:cdn`). Your server provides the page, and code, styles and fonts come from a CDN.
-The base is `nexo.cdnBase` in `package.json`, or the `NEXO_CDN_BASE` environment variable:
+**CDN** (`npm run build:cdn`). Your server provides the page and the fonts. Code and styles come from a CDN,
+and your server is the fallback. The base is `nexo.cdnBase` in the committed `package.json`:
 
 ```
 https://cdn.jsdelivr.net/gh/fartingmaster9999/nexo-os@v{version}/dist/
 ```
 
-The build refuses a base that is not HTTPS or not pinned to an exact version or full commit. `@main` and
-`@latest` fail.
+Nothing else can set it: environment variables are ignored and removed before building. The base must be a
+public HTTPS host with no port, pinned to exactly the version in `package.json`, and end in `/dist/`.
 
-Development never uses the CDN.
+Development never uses the CDN. Neither build reads `.env` files.
 
-## What happens at startup
+Always host a build you have just made. `npm run verify:builds` makes both, twice each, and checks that every
+file is expected, unchanged and identical between runs.
+
+## Starting from the CDN
 
 1. `index.html` loads from your server, with the hash of every script in an import map.
-2. `cdn-loader` fetches the stylesheet and entry script from the CDN. The browser checks each against its hash.
-3. If the CDN is down, blocked, altered, or silent for 8 seconds, the same files load from your server.
-4. A service worker then stores every file on the device, again checking hashes.
+2. `cdn-loader` downloads the stylesheet and the three core scripts. The browser checks each hash. Nothing
+   runs yet.
+3. When all of them have arrived, they run in one step. If one is missing, altered, or later than 8 seconds,
+   the CDN is dropped and the same files load from your server.
 
-After step 4 NexoOS needs neither the CDN nor a network, and opening an app does not wait for either.
-That is why the host must have the whole `dist/` folder, not only the page.
+The CDN is therefore never half used. A reply that arrives after step 3 is ignored, not run. If the CDN copy
+did begin to run and then failed, no second copy is started and the page reports the error.
+
+Opening an app works the same way. If the CDN has failed since startup, the app comes from your server and
+connects to the core that is already running. After one failure the CDN is not asked again on that visit.
+
+## What the hashes cover
+
+| | Self-hosted build | CDN build |
+| --- | --- | --- |
+| Page, loader, service worker | Trusted: your server | Trusted: your server |
+| Core scripts and stylesheet | Trusted: your server | Hash on each download |
+| App scripts | Trusted: your server | Hash on each download |
+| Fonts | Trusted: your server | Trusted: your server |
+| Files saved for offline use | Hash | Hash |
+
+- **The page is the root of trust.** It holds the hashes, so whoever can change `index.html` can change
+  everything. Hashes protect against the CDN, not against your own server.
+- The self-hosted build has no hashes in the page. They would come from the same server as the files.
+- CSS cannot carry a hash for a font, so fonts always come from your server.
+- Import maps with hashes are recent. The loader tests for them: it imports a small local file that is listed
+  with a wrong hash. A browser that runs it does not check, so it gets everything from your server instead.
+  Otherwise the browser logs that one refusal, on the first visit only.
+- Every `modulepreload` link carries its own hash. WebKit does not take it from the import map.
+
+## Offline use and updates
+
+A service worker keeps one complete release on the device.
+
+- **Installing** downloads every file and checks its hash. If one fails, the install fails, the release in use
+  stays as it was, and the browser tries again on a later visit. Files that did not change are copied from the
+  previous release.
+- **The page belongs to the worker.** It is saved only if it names the same release as the worker, and `/` and
+  `/index.html` are both answered from that copy. A page, worker and scripts from different releases cannot mix.
+- **Starting never waits for the network** once installed, so an outage, an error page or a stalled server has
+  no effect.
+- **An update waits** until every NexoOS tab is closed. Only then is the old release removed. "Restart now"
+  switches sooner, but refuses while another tab is open.
+- With **Data Saver** on, NexoOS does not install itself. Settings > About says so.
+
+The host must have the whole `dist/` folder, including for the CDN build.
+
+## Hosting
+
+Serve over HTTPS, from an origin used for nothing else.
+
+The page contains its own Content-Security-Policy, but some protections only work as HTTP headers. In
+particular, nothing in a page can stop other sites from framing it. Every build writes the headers it needs:
+
+| Host | What to do |
+| --- | --- |
+| Cloudflare Pages, Netlify | Nothing. They read `dist/_headers` |
+| nginx | `npm run -s headers:nginx > nexo-headers.conf`, and `include` it in the `server` block |
+| Anything else | Copy the rules from `headers` in `dist/release.json` |
+
+Do this again for every build, because the policy contains hashes and the CDN version. The rules assume NexoOS
+is at the root of its origin. In a folder, put the folder in front of each path.
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `Content-Security-Policy` | The page's policy plus `frame-ancestors 'none'` | Everything is denied unless listed. The CDN is allowed only for scripts and styles, and only from its pinned folder |
+| `Strict-Transport-Security` | `max-age=31536000` | See below |
+| `X-Content-Type-Options` | `nosniff` | |
+| `Referrer-Policy` | `no-referrer` | Sites in the Browser app do not learn where they are shown |
+| `Permissions-Policy` | Only full screen and clipboard, for NexoOS itself | Embedded sites get nothing |
+| `Cross-Origin-Opener-Policy` | `same-origin` | |
+| `Origin-Agent-Cluster` | `?1` | |
+
+- **HSTS** makes browsers insist on HTTPS for this host for a year, and that cannot be taken back sooner. The
+  rule leaves out `includeSubDomains` and `preload`, because they affect every other service on the domain.
+  Add them only if all of those are on HTTPS for good.
+- **`Cross-Origin-Embedder-Policy` is left out on purpose.** `require-corp` would block nearly every site in
+  the Browser app, and NexoOS uses nothing that needs it.
+- `style-src` allows inline styles, which window positions and the terminal depend on. Inline scripts and
+  `eval` are not allowed.
+- `frame-src https:` lets the Browser app open any HTTPS site, in a sandbox.
 
 ## Why the page is not on jsDelivr
 
@@ -43,19 +121,25 @@ was written, in December 2026:
 
 ## Releasing
 
-1. Raise `version` in `package.json` and commit.
-2. Run `npm run release`. It builds for the CDN and tags a commit beside `main` that contains `dist/`.
-   Nothing is pushed.
-3. Inspect it, then push the tag with the command it prints. This publishes and cannot be undone.
-4. Put the same `dist/` on your host.
+1. Raise `version` in `package.json` and commit to `main`.
+2. Run `npm run release`. Nothing is pushed.
+3. Inspect the tag, including the name and email address it carries, then push it with the command the script
+   prints. This publishes and cannot be undone.
+4. Put the files in that tag's `dist/` on your host, with the headers above.
+
+The release is made in a separate, clean checkout of the commit, so files that Git ignores cannot reach it. The
+script stops if:
+
+- the branch is not `main`, anything is uncommitted, or Git was told to overlook a change
+- an ignored file sits in `public/`, `src/` or `delivery/`
+- the tag exists here or on `origin`, or `origin` cannot be asked
+- the checks, the browser tests or the build fail
+- two builds differ, or `dist/` holds anything unexpected, or something that looks like a secret
+- Git would store any built file differently from how it was built
+
+The tag points at a commit beside `main` that adds only `dist/`, so built files stay out of the history.
 
 Never move a tag. Hashes in deployed pages would stop matching, and those pages would fall back to your
 server.
-
-## Hosting
-
-- Serve over HTTPS, from an origin used for nothing else.
-- Cache `assets/` for a year as immutable. Send `index.html`, `sw.js` and `release.json` with `no-cache`.
-- Send `Content-Security-Policy: frame-ancestors 'none'` as a header, because a page cannot set that itself.
 
 Only public code is ever placed on a CDN. User files stay in the browser.

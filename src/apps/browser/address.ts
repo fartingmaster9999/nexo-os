@@ -1,5 +1,13 @@
 export type Address = { kind: 'start' } | { kind: 'web'; url: string } | { kind: 'file'; path: string } | { kind: 'error'; message: string };
 
+/** The address as Browser would load it: always https, without a root-domain dot. */
+const secure = (url: URL): URL => {
+  const out = new URL(url);
+  if (out.protocol === 'http:') out.protocol = 'https:';
+  out.hostname = out.hostname.replace(/\.$/, '');
+  return out;
+};
+
 /** Interpret what was typed in the address bar. Only https pages and local files are allowed. */
 export function parseAddress(input: string, ownOrigin: string): Address {
   const text = input.trim();
@@ -16,7 +24,8 @@ export function parseAddress(input: string, ownOrigin: string): Address {
   } catch {
     return { kind: 'error', message: 'That address is not valid.' };
   }
-  if (url.origin === ownOrigin) return { kind: 'error', message: 'NexoOS cannot be opened inside itself.' };
-  if (url.protocol === 'http:') url.protocol = 'https:';
+  // Upgrade first: comparing "http://" with an https origin would let NexoOS open inside itself.
+  url = secure(url);
+  if (url.origin === secure(new URL(ownOrigin)).origin) return { kind: 'error', message: 'NexoOS cannot be opened inside itself.' };
   return { kind: 'web', url: url.href };
 }

@@ -40,7 +40,8 @@ test('create, rename, copy, trash and restore in Files', async ({ os, page }) =>
   await expect(list).toBeVisible();
 });
 
-test('drag files between folders, the desktop and the trash', async ({ os, page }) => {
+test('drag files between folders, the desktop and the trash', async ({ os, page, browserName }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'WebKit on Windows drops custom drag data, on any page');
   const w = await os.launch('Files', 'files');
   await w.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Desktop' }).click();
   await w.getByRole('option', { name: 'Welcome.md' }).dragTo(w.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Documents' }));

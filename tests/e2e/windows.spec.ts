@@ -10,7 +10,7 @@ test('move, resize, maximize, restore, minimize and close', async ({ os, page })
   await os.drag({ x: moved.x + moved.width, y: moved.y + moved.height }, { x: moved.x + moved.width - 120, y: moved.y + moved.height - 70 });
   const resized = await os.settled(w);
   expect([resized.width, resized.height]).toEqual([moved.width - 120, moved.height - 70]);
-  await os.drag({ x: resized.x, y: resized.y + 200 }, { x: resized.x + 2000, y: resized.y + 200 });
+  await os.drag({ x: resized.x, y: resized.y + 200 }, { x: resized.x + resized.width - 60, y: resized.y + 200 });
   const squeezed = await os.settled(w);
   expect(squeezed.width).toBe(420); // the app's minimum
   expect(squeezed.x + squeezed.width).toBeCloseTo(resized.x + resized.width, 0);

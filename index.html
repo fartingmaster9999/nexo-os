@@ -8,6 +8,11 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>NexoOS</title>
     <style>
+      /* Latin subsets only. They are declared here, not in the stylesheet, because CSS cannot check a
+         font's hash: this way they always come from the page's own server, never from the CDN. */
+      @font-face { font-family: 'Google Sans'; font-weight: 400 700; font-display: swap; src: url('@fontsource-variable/google-sans/files/google-sans-latin-wght-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Inter'; font-weight: 100 900; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'JetBrains Mono'; font-weight: 100 800; font-display: swap; src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2'); }
       html { background: #06080c; }
       #boot { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; justify-items: center; gap: 28px; background: #06080c; color: #e9edf4; font: 500 13px system-ui, sans-serif; transition: opacity 0.35s; }
       #boot.done { opacity: 0; pointer-events: none; }

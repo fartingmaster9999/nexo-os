@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "dependencies": {
     "@fontsource-variable/google-sans": "^5.3.5",
@@ -37,18 +37,21 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "build:cdn": "node scripts/build-cdn.mjs",
+    "build": "node scripts/build.mjs",
+    "build:cdn": "node scripts/build.mjs --cdn",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src delivery scripts tests",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:all": "playwright test",
     "perf": "node tests/perf.mjs",
     "notices": "node scripts/notices.mjs",
     "release": "node scripts/release.mjs",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "verify:builds": "node scripts/verify-builds.mjs",
+    "headers:nginx": "node scripts/nginx-headers.mjs",
+    "check": "npm run typecheck && npm run lint && node scripts/notices.mjs --check && npm run test"
   },
   "nexo": {
     "cdnBase": "https://cdn.jsdelivr.net/gh/fartingmaster9999/nexo-os@v{version}/dist/"

@@ -1,7 +1,7 @@
 import { FsError, toFsError } from './errors';
 import { mimeFor } from './mime';
 import * as p from './path';
-import type { FsChange, FsDriver, FsEntry, FsTx, NodeRecord } from './types';
+import type { FsChange, FsDriver, FsEntry, FsTx, NodeRecord, TreeEntry } from './types';
 
 export const ROOT_ID = 'root';
 export const DEFAULT_CAPACITY = 500_000_000;
@@ -12,6 +12,11 @@ const PROTECTED = new Set(['/', '/home', p.HOME, p.DESKTOP, p.TRASH]);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+const RESET = 'reset';
+/** Messages from other tabs are input like any other: only canonical absolute paths get through. */
+export const readPaths = (data: unknown): string[] =>
+  Array.isArray(data) ? data.filter((x): x is string => typeof x === 'string' && x.length < 32_768 && p.normalize(x) === x) : [];
 
 export interface WriteOptions {
   /** Fail with EEXIST instead of replacing an existing file. */
@@ -26,11 +31,18 @@ export interface WriteOptions {
 export class VirtualFileSystem {
   private listeners = new Set<(change: FsChange) => void>();
   private channel: BroadcastChannel | null = null;
+  private epoch = '';
+  /** Called when this disk has been erased elsewhere, so everything on screen is out of date. */
+  onReset: () => void = () => undefined;
 
   constructor(readonly driver: FsDriver, readonly capacity = DEFAULT_CAPACITY) {
     if (driver.persistent && typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel('nexo-os-fs');
-      this.channel.onmessage = (e: MessageEvent<string[]>) => this.notify({ paths: e.data, origin: 'remote' });
+      this.channel.onmessage = (e: MessageEvent<unknown>) => {
+        if (e.data === RESET) return this.onReset();
+        const paths = readPaths(e.data);
+        if (paths.length) this.notify({ paths, origin: 'remote' });
+      };
     }
   }
 
@@ -39,14 +51,37 @@ export class VirtualFileSystem {
     this.listeners.clear();
   }
 
-  /** Create the root on first use. Resolves true when the filesystem is brand new. */
-  async init(): Promise<boolean> {
+  /**
+   * Create the root, and the given items, on first use. Resolves true when the disk is brand new.
+   * It is one transaction, so two tabs starting together cannot both do it, or see half of it.
+   */
+  async init(initial: TreeEntry[] = []): Promise<boolean> {
     return this.driver.transaction('readwrite', async (tx) => {
+      this.epoch = await tx.getEpoch();
       if (await tx.get(ROOT_ID)) return false;
       const now = Date.now();
       await tx.put({ id: ROOT_ID, parentId: '', name: '', kind: 'directory', size: 0, mime: '', createdAt: now, modifiedAt: now, rev: 1 });
+      await this.plantIn(tx, initial, new Set());
       return true;
     });
+  }
+
+  /**
+   * Erase the whole disk, in one transaction. Nothing has to close first, so another tab cannot
+   * block it, and the new epoch makes every tab mounted before now unable to write again.
+   */
+  async reset(epoch: string): Promise<void> {
+    try {
+      await this.driver.transaction('readwrite', async (tx) => {
+        await tx.clear();
+        await tx.setEpoch(epoch);
+      });
+    } catch (error) {
+      throw toFsError(error, '/');
+    }
+  }
+  announceReset(): void {
+    this.channel?.postMessage(RESET);
   }
 
   watch(listener: (change: FsChange) => void): () => void {
@@ -231,6 +266,14 @@ export class VirtualFileSystem {
     });
   }
 
+  /**
+   * Add many files and folders at once: all of them, or none. Files that are already there are left
+   * alone, and a different file of the same name is added beside them under a new name.
+   */
+  plant(entries: TreeEntry[]): Promise<{ added: number; renamed: number }> {
+    return this.write('/', (tx, _at, touched) => this.plantIn(tx, entries, touched));
+  }
+
   /** First unused variant of `name` in `dir`: "a.txt", "a (2).txt", … */
   async freeName(dir: string, name: string): Promise<string> {
     const taken = new Set((await this.list(dir)).map((e) => e.name));
@@ -281,6 +324,33 @@ export class VirtualFileSystem {
 
   // ── Internals ──────────────────────────────────────────────────────────────
 
+  private async plantIn(tx: FsTx, entries: TreeEntry[], touched: Set<string>): Promise<{ added: number; renamed: number }> {
+    const result = { added: 0, renamed: 0 };
+    for (const { path, data } of entries) {
+      if (!data) {
+        await this.ensureDir(tx, path, touched);
+        continue;
+      }
+      if (data.length > MAX_FILE_SIZE) throw new FsError('EFBIG', path, 'Files are limited to 64 MB');
+      const wanted = p.basename(path);
+      const parent = await this.ensureDir(tx, p.dirname(path), touched);
+      const existing = await tx.child(parent.id, wanted);
+      if (existing?.kind === 'file' && existing.size === data.length) {
+        const old = (await tx.readContent(existing.id)) ?? new Uint8Array();
+        if (old.every((byte, i) => byte === data[i])) continue;
+      }
+      const name = existing ? await this.freeNameIn(tx, parent.id, wanted) : wanted;
+      await this.charge(tx, data.length, path);
+      const node = await this.create(tx, parent, name, 'file');
+      await tx.writeContent(node.id, data);
+      await tx.put({ ...node, size: data.length });
+      touched.add(p.dirname(path));
+      result.added++;
+      if (existing) result.renamed++;
+    }
+    return result;
+  }
+
   private async read<T>(path: string, run: (tx: FsTx, at: string) => Promise<T>): Promise<T> {
     const at = p.normalize(path);
     try {
@@ -295,8 +365,12 @@ export class VirtualFileSystem {
     const touched = new Set<string>();
     let result: T;
     try {
-      result = await this.driver.transaction('readwrite', (tx) => run(tx, at, touched));
+      result = await this.driver.transaction('readwrite', async (tx) => {
+        if ((await tx.getEpoch()) !== this.epoch) throw new FsError('ESTALE', '');
+        return run(tx, at, touched);
+      });
     } catch (error) {
+      if (error instanceof FsError && error.code === 'ESTALE') this.onReset();
       throw toFsError(error, at);
     }
     if (touched.size) {
@@ -308,7 +382,10 @@ export class VirtualFileSystem {
   }
 
   private notify(change: FsChange): void {
-    for (const listener of this.listeners) listener(change);
+    for (const listener of this.listeners) {
+      // One broken window must not stop the others from hearing about the change.
+      try { listener(change); } catch (error) { console.error('A filesystem listener failed', error); }
+    }
   }
 
   private guard(path: string): void {

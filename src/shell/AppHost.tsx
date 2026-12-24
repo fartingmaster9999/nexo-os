@@ -2,6 +2,7 @@ import { Component, Suspense, lazy, useMemo, useState, type ComponentType, type 
 import { CircleAlert } from 'lucide-react';
 import type { AppManifest, AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
+import { loadApp } from '@/lib/load-app';
 import { Button, EmptyState, Spinner } from '@/ui/controls';
 import type { AppArgs } from '@/wm/core';
 
@@ -12,7 +13,7 @@ export const loadTimes = new Map<string, number>();
 const lazyApp = (app: AppManifest) =>
   loaded.get(app.id) ?? lazy(async () => {
     const start = performance.now();
-    const module = await app.load();
+    const module = await loadApp(app);
     loaded.set(app.id, module.default);
     loadTimes.set(app.id, performance.now() - start);
     return module;

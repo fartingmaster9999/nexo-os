@@ -31,6 +31,11 @@ export interface FsTx {
   deleteContent(id: string): Promise<void>;
   getUsage(): Promise<number>;
   setUsage(bytes: number): Promise<void>;
+  /** Identifies one lifetime of the disk. It changes only when everything is erased. */
+  getEpoch(): Promise<string>;
+  setEpoch(epoch: string): Promise<void>;
+  /** Drop every record, including usage and epoch. */
+  clear(): Promise<void>;
 }
 
 /** Storage layer beneath the VFS. Every mutation runs in one atomic transaction. */
@@ -38,6 +43,12 @@ export interface FsDriver {
   readonly kind: string;
   readonly persistent: boolean;
   transaction<T>(mode: 'readonly' | 'readwrite', run: (tx: FsTx) => Promise<T>): Promise<T>;
+}
+
+/** One item for `VirtualFileSystem.plant`. A null `data` is a folder. */
+export interface TreeEntry {
+  path: string;
+  data: Uint8Array | null;
 }
 
 export interface FsChange {

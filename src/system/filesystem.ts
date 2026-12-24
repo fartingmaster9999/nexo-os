@@ -3,9 +3,8 @@ import { toFsError, type FsError } from '@/fs/errors';
 import { IndexedDbDriver } from '@/fs/idb-driver';
 import { MemoryDriver } from '@/fs/memory-driver';
 import { DESKTOP, HOME, TRASH, dirname, isInside } from '@/fs/path';
-import type { FsDriver, FsEntry } from '@/fs/types';
+import type { FsDriver, FsEntry, TreeEntry } from '@/fs/types';
 import { VirtualFileSystem } from '@/fs/vfs';
-import { storage } from './settings';
 
 let instance: VirtualFileSystem | null = null;
 
@@ -32,14 +31,13 @@ Good to know
   - The terminal is a simulated shell. It cannot run real programs.
 `;
 
-const SEED_DIRS = [DESKTOP, `${HOME}/Documents`, `${HOME}/Documents/Notes`, `${HOME}/Downloads`, `${HOME}/Pictures`, TRASH, '/etc', '/tmp'];
-
-async function seed(fs: VirtualFileSystem): Promise<void> {
-  for (const dir of SEED_DIRS) await fs.mkdir(dir, { recursive: true });
-  await fs.writeText(`${DESKTOP}/Welcome.md`, WELCOME);
-  await fs.writeText(`${HOME}/Documents/Notes/First note.md`, 'First note\n\nNotes are plain Markdown files in Documents/Notes, so every app can read them.\n');
-  await fs.writeText('/etc/os-release', `NAME="NexoOS"\nVERSION="${__NEXO_VERSION__}"\nID=nexoos\nPRETTY_NAME="NexoOS ${__NEXO_VERSION__}"\nVARIANT="Browser-native"\n`);
-}
+const text = (value: string) => new TextEncoder().encode(value);
+const SEED: TreeEntry[] = [
+  ...[DESKTOP, `${HOME}/Documents`, `${HOME}/Documents/Notes`, `${HOME}/Downloads`, `${HOME}/Pictures`, TRASH, '/etc', '/tmp'].map((path) => ({ path, data: null })),
+  { path: `${DESKTOP}/Welcome.md`, data: text(WELCOME) },
+  { path: `${HOME}/Documents/Notes/First note.md`, data: text('First note\n\nNotes are plain Markdown files in Documents/Notes, so every app can read them.\n') },
+  { path: '/etc/os-release', data: text(`NAME="NexoOS"\nVERSION="${__NEXO_VERSION__}"\nID=nexoos\nPRETTY_NAME="NexoOS ${__NEXO_VERSION__}"\nVARIANT="Browser-native"\n`) },
+];
 
 export async function mountFilesystem(): Promise<{ firstRun: boolean; persistent: boolean }> {
   let driver: FsDriver;
@@ -51,11 +49,7 @@ export async function mountFilesystem(): Promise<{ firstRun: boolean; persistent
     driver = new MemoryDriver();
   }
   const fs = new VirtualFileSystem(driver);
-  const firstRun = (await fs.init()) || storage.get('nexo.reseed') === '1';
-  if (firstRun) {
-    await seed(fs);
-    storage.remove('nexo.reseed');
-  }
+  const firstRun = await fs.init(SEED);
   instance = fs;
   return { firstRun, persistent: driver.persistent };
 }

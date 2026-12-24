@@ -3,14 +3,15 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type 
 import type { AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
 import { basename } from '@/fs/path';
-import { assetOrigin } from '@/lib/delivery';
+import { assetOrigin, savingData } from '@/lib/delivery';
 import { formatBytes } from '@/lib/format';
 import { SHORTCUTS } from '@/shell/shortcuts';
 import { exportHome, importHome } from '@/system/backup';
 import { downloadBytes } from '@/system/file-actions';
 import { vfs } from '@/system/filesystem';
 import { notify } from '@/system/notifications';
-import { DEFAULT_SETTINGS, eraseSettings, updateSettings, useSettings } from '@/system/settings';
+import { eraseEverything } from '@/system/erase';
+import { DEFAULT_SETTINGS, updateSettings, useSettings } from '@/system/settings';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { ACCENTS, type AccentId } from '@/theme/accents';
 import { WALLPAPERS, paintWallpaper, type WallpaperId } from '@/theme/wallpapers';
@@ -180,14 +181,8 @@ function StoragePane() {
     } catch (e) { notify({ title: 'Could not restore', body: errorText(e), tone: 'error', appId: 'settings' }); }
   };
   const erase = () => win.ask({
-    title: 'Erase NexoOS?', body: 'Every file, note and setting on this device will be permanently deleted, and NexoOS will restart as new. Export a backup first if you might want anything back.', confirm: 'Erase everything', tone: 'danger',
-    submit: async () => {
-      for (const e of await vfs().list('/')) for (const child of await vfs().list(e.path).catch(() => [])) if (child.path !== '/home/nexo') await vfs().remove(child.path, { recursive: true });
-      for (const e of await vfs().list('/home/nexo')) {
-        if (e.name === 'Desktop' || e.name === '.trash') { for (const c of await vfs().list(e.path)) await vfs().remove(c.path, { recursive: true }); } else await vfs().remove(e.path, { recursive: true });
-      }
-      eraseSettings();
-    },
+    title: 'Erase NexoOS?', body: 'Every file, note and setting on this device will be permanently deleted, and NexoOS will restart as new in every open tab. Unsaved work is lost too. Export a backup first if you might want anything back.', confirm: 'Erase everything', tone: 'danger',
+    submit: eraseEverything,
   });
   return (
     <>
@@ -204,7 +199,7 @@ function StoragePane() {
 }
 
 function About() {
-  const facts = [['Version', __NEXO_VERSION__], ['File storage', vfs().driver.persistent ? 'IndexedDB, on this device' : 'Memory only, not saved'], ['Loaded from', assetOrigin()], ['Works offline', navigator.serviceWorker?.controller ? 'Yes' : 'Not yet'], ['Screen', `${innerWidth} × ${innerHeight} at ${devicePixelRatio}×`]];
+  const facts = [['Version', __NEXO_VERSION__], ['File storage', vfs().driver.persistent ? 'IndexedDB, on this device' : 'Memory only, not saved'], ['Loaded from', assetOrigin()], ['Works offline', navigator.serviceWorker?.controller ? 'Yes' : savingData() ? 'Off while your browser is saving data' : 'Not yet'], ['Screen', `${innerWidth} × ${innerHeight} at ${devicePixelRatio}×`]];
   return (
     <>
       <div className="flex items-center gap-5"><span className="grid size-20 place-items-center rounded-2xl bg-raised ring-1 ring-line"><NexoMark size={44} /></span><div><p className="text-xl font-semibold">NexoOS</p><p className="text-dim">A browser-native desktop by Nexo Labs</p></div></div>

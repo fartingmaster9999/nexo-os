@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { startSettings, useSettings } from '@/system/settings';
+import { isRestarting } from '@/system/erase';
 import { startSessionSaver } from '@/system/session';
 import { IconDefs } from '@/ui/app-icons';
 import { DialogLayer, SHELL_SCOPE } from '@/ui/dialog';
@@ -38,7 +39,7 @@ export function Shell() {
   useEffect(() => {
     const stops = [startSettings(), startSessionSaver(), startShortcuts(), useSettings.subscribe(syncArea)];
     addEventListener('resize', syncArea);
-    const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards()) e.preventDefault(); };
+    const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards() && !isRestarting()) e.preventDefault(); };
     addEventListener('beforeunload', warn);
     // Files dropped anywhere unexpected would otherwise navigate the whole page away.
     const swallow = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };

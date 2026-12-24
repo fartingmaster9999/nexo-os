@@ -55,13 +55,26 @@ export function parseSettings(raw: string | null): Settings {
   return s;
 }
 
-/** Set during an erase, so the closing page cannot write its old state back. */
-let erasing = false;
+const PREFIX = 'nexo.';
+const EPOCH = 'nexo.epoch';
+const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+/** Which lifetime of this device's data the page started in. Erasing everything begins a new one. */
+const epoch = read(EPOCH);
+let frozen = false;
 
 const storage = {
-  get: (key: string) => { try { return localStorage.getItem(key); } catch { return null; } },
-  set: (key: string, value: string) => { if (erasing) return; try { localStorage.setItem(key, value); } catch { /* storage blocked or full */ } },
-  remove: (key: string) => { try { localStorage.removeItem(key); } catch { /* storage blocked */ } },
+  get: read,
+  /** Ignored once the data has been erased, here or in another tab, so old state cannot come back. */
+  set: (key: string, value: string) => { if (frozen || storage.isStale()) return; try { localStorage.setItem(key, value); } catch { /* storage blocked or full */ } },
+  isStale: () => read(EPOCH) !== epoch,
+  freeze: (on: boolean) => { frozen = on; },
+  /** Remove everything NexoOS keeps here and nothing else, then start a new lifetime. */
+  erase: (next: string) => {
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX)) localStorage.removeItem(key);
+      localStorage.setItem(EPOCH, next);
+    } catch { /* storage blocked, so nothing was kept */ }
+  },
 };
 
 export const useSettings = create<Settings>(() => parseSettings(storage.get(KEY)));
@@ -99,13 +112,3 @@ export function startSettings(): () => void {
 }
 
 export { storage };
-
-/** Forget every preference and saved session, then start again from a clean boot. */
-export function eraseSettings(): void {
-  erasing = true;
-  try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith('nexo.')) localStorage.removeItem(key);
-    localStorage.setItem('nexo.reseed', '1');
-  } catch { /* nothing stored */ }
-  location.reload();
-}

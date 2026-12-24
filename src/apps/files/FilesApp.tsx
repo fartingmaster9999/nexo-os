@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, ArrowUp, Download, Eye, FileText, FolderOpen, FolderPlus, HardDrive, House, Image, LayoutGrid, List, Menu, Monitor, NotebookPen, Search, SquareTerminal, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { isTap } from '@/lib/pointer';
 import type { AppProps } from '@/apps/types';
 import { describeType } from '@/fs/mime';
 import { DESKTOP, HOME, TRASH, basename, dirname, isInside, segments } from '@/fs/path';
@@ -164,7 +165,7 @@ export default function FilesApp({ args }: AppProps) {
     'data-entry': entry.id, role: 'option', 'aria-selected': selected.has(entry.id), draggable: !inTrash,
     onPointerDown: (e: React.PointerEvent) => { if (e.button === 0 && !(selected.has(entry.id) && !e.ctrlKey && !e.shiftKey)) pick(entry, e); },
     onClick: (e: MouseEvent) => {
-      if ((e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') open(entry);
+      if (isTap(e)) open(entry);
       else if (!e.ctrlKey && !e.shiftKey && !e.metaKey) pick(entry, e);
     },
     onDoubleClick: () => open(entry),

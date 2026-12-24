@@ -1,55 +1,36 @@
 /**
- * Builds NexoOS twice and serves it three ways:
+ * Builds NexoOS three times, then serves it:
  *   4273  the normal build
- *   4274  a stand-in CDN, which tests can switch between up, down and tampered
+ *   4274  a stand-in CDN. Each page origin has its own switch between up, down and tampered
  *   4275  the origin for the CDN build
+ * dist-e2e-next is a second release, which the upgrade tests deploy over the first.
  */
-import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { build, mergeConfig } from 'vite';
+import { nexoConfig } from '../../delivery/config.ts';
+import { serve } from './site.mjs';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const vite = join(root, 'node_modules/vite/bin/vite.js');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-
-const build = (outDir, env = {}) => new Promise((resolve, reject) => {
-  spawn(process.execPath, [vite, 'build', '--outDir', outDir, '--emptyOutDir', '--logLevel', 'warn'], { cwd: root, stdio: 'inherit', env: { ...process.env, NEXO_CDN_BASE: '', ...env } })
-    .on('exit', (code) => (code ? reject(new Error(`build failed: ${code}`)) : resolve()));
-});
-
-function serve(port, dir, handle = () => false) {
-  createServer(async (req, res) => {
-    const path = new URL(req.url, 'http://x').pathname;
-    if (path === '/__ready') return res.end('ok');
-    if (handle(path, req, res)) return;
-    try {
-      const file = normalize(path === '/' ? '/index.html' : path);
-      const body = await readFile(join(root, dir, file));
-      res.setHeader('Content-Type', TYPES[extname(file)] ?? 'application/octet-stream');
-      res.end(res.tampered && file.endsWith('.js') ? Buffer.concat([body, Buffer.from('\nwindow.__pwned=1')]) : body);
-    } catch {
-      res.statusCode = 404;
-      res.end('not found');
-    }
-  }).listen(port, '127.0.0.1');
-}
-
+const make = (outDir, version, cdnBase = null) =>
+  build(mergeConfig(nexoConfig({ version, cdnBase }), { configFile: false, logLevel: 'warn', build: { outDir, emptyOutDir: true } }));
 // One after the other: Vite locks a project while it builds.
-await build('dist-e2e');
-await build('dist-e2e-cdn', { NEXO_CDN_BASE: 'http://127.0.0.1:4274/' });
+await make('dist-e2e', '0.0.1');
+await make('dist-e2e-next', '0.0.2');
+await make('dist-e2e-cdn', '0.0.1', 'http://127.0.0.1:4274/');
 
-let mode = 'up';
-let hits = 0;
-serve(4273, 'dist-e2e');
-serve(4274, 'dist-e2e-cdn', (path, _req, res) => {
+// Keyed by the page's origin, so tests that run together do not affect each other.
+const state = {};
+const of = (port) => (state[port] ??= { mode: 'up', hits: 0 });
+const cdn = await serve('dist-e2e-cdn', 4274);
+cdn.intercept = (path, req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  if (path.startsWith('/__mode/')) { mode = path.slice(8); hits = 0; res.end(mode); return true; }
-  if (path === '/__hits') { res.end(String(hits)); return true; }
-  hits++;
+  const [, command, port, value] = path.split('/');
+  if (command === '__mode') { state[port] = { mode: value, hits: 0 }; res.end(value); return true; }
+  if (command === '__hits') { res.end(String(of(port).hits)); return true; }
+  const site = of((req.headers.origin ?? '').split(':')[2]);
+  const { mode } = site;
+  site.hits++;
   if (mode === 'down') { res.statusCode = 503; res.end(); return true; }
-  res.tampered = mode === 'tampered';
+  if (mode === 'tampered' && path.endsWith('.js')) { res.setHeader('Content-Type', 'text/javascript'); res.end('window.__pwned = 1'); return true; }
   return false;
-});
-serve(4275, 'dist-e2e-cdn');
+};
+await serve('dist-e2e', 4273);
+await serve('dist-e2e-cdn', 4275); // last, because Playwright waits for this one

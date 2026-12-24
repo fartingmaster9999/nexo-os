@@ -66,7 +66,7 @@ export function Dock() {
 
   const drop = (e: DragEvent, before: string) => {
     const id = e.dataTransfer.getData(DOCK_TYPE);
-    if (!id || id === before) return;
+    if (!pinned.includes(id) || id === before) return; // drag data can come from any page
     e.preventDefault();
     const list = pinned.filter((x) => x !== id);
     list.splice(list.indexOf(before), 0, id);

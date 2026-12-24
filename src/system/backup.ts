@@ -1,5 +1,7 @@
-import { HOME, join, normalize } from '@/fs/path';
-import type { VirtualFileSystem } from '@/fs/vfs';
+import { FsError } from '@/fs/errors';
+import { HOME, TRASH, assertValidName, basename, isInside, join } from '@/fs/path';
+import type { TreeEntry } from '@/fs/types';
+import { MAX_FILE_SIZE, type VirtualFileSystem } from '@/fs/vfs';
 
 interface Backup { format: 'nexo-os-backup'; version: 1; created: string; entries: ({ path: string; kind: 'directory' } | { path: string; kind: 'file'; data: string })[] }
 
@@ -8,14 +10,25 @@ const toBase64 = (bytes: Uint8Array): string => {
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 };
-const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+/** Null unless `text` is canonical base64, exactly as `btoa` writes it. */
+const fromBase64 = (text: string): Uint8Array | null => {
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
+  try {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+};
 
 /** Everything under the home folder except the trash, as one JSON file. */
 export async function exportHome(fs: VirtualFileSystem): Promise<Uint8Array> {
   const entries: Backup['entries'] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const e of await fs.list(dir)) {
-      if (e.name === '.trash') continue;
+      if (e.path === TRASH) continue;
       const path = e.path.slice(HOME.length + 1);
       if (e.kind === 'directory') { entries.push({ path, kind: 'directory' }); await walk(e.path); } else entries.push({ path, kind: 'file', data: toBase64(await fs.readBytes(e.path)) });
     }
@@ -25,29 +38,53 @@ export async function exportHome(fs: VirtualFileSystem): Promise<Uint8Array> {
   return new TextEncoder().encode(JSON.stringify(backup));
 }
 
-/** Restore into the home folder. Existing files are kept; clashes are added under a new name. */
+const NOT_A_BACKUP = 'This is not a NexoOS backup file.';
+const damaged = (detail: string) => new Error(`This backup is damaged or unsafe, so nothing was restored. ${detail}`);
+
+/**
+ * Check and decode a whole backup without touching the disk. A backup is untrusted input: every
+ * path segment must be a valid name below the home folder, and no two entries may collide.
+ */
+export function parseBackup(text: string, capacity: number): TreeEntry[] {
+  let backup: { format?: unknown; version?: unknown; entries?: unknown } | null;
+  try { backup = JSON.parse(text); } catch { throw new Error(NOT_A_BACKUP); }
+  if (backup?.format !== 'nexo-os-backup' || backup.version !== 1 || !Array.isArray(backup.entries)) throw new Error(NOT_A_BACKUP);
+
+  const out: TreeEntry[] = [];
+  const kinds = new Map<string, unknown>();
+  let total = 0;
+  for (const [i, raw] of backup.entries.entries()) {
+    const at = `Entry ${i + 1}`;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw damaged(`${at} is not a file or folder.`);
+    const { path, kind, data } = raw as Record<string, unknown>;
+    if (typeof path !== 'string') throw damaged(`${at} has no path.`);
+    // Splitting the raw text, rather than normalizing it first, is what catches "", "a//b" and "..".
+    try { path.split('/').forEach(assertValidName); } catch { throw damaged(`${at} has an unsafe path.`); }
+    const target = join(HOME, path);
+    if (!isInside(target, HOME) || target === TRASH || isInside(target, TRASH)) throw damaged(`${at} has an unsafe path.`);
+    if (kinds.has(target)) throw damaged(`“${path}” appears twice.`);
+    kinds.set(target, kind);
+    if (kind === 'directory') { out.push({ path: target, data: null }); continue; }
+    if (kind !== 'file') throw damaged(`“${path}” is neither a file nor a folder.`);
+    if (typeof data !== 'string') throw damaged(`“${path}” has no contents.`);
+    // Measured before decoding, so an oversized file is refused without being unpacked.
+    const size = Math.floor(data.length / 4) * 3 - (/={0,2}$/.exec(data)?.[0].length ?? 0);
+    if (size > MAX_FILE_SIZE) throw new FsError('EFBIG', basename(path), 'Files are limited to 64 MB, so nothing was restored.');
+    total += size;
+    if (total > capacity) throw new FsError('ENOSPC', '', 'This backup is larger than the virtual disk, so nothing was restored.');
+    const bytes = fromBase64(data);
+    if (!bytes) throw damaged(`“${path}” has unreadable contents.`);
+    out.push({ path: target, data: bytes });
+  }
+  for (const { path } of out) {
+    for (let cut = path.lastIndexOf('/'); cut > HOME.length; cut = path.lastIndexOf('/', cut - 1)) {
+      if (kinds.get(path.slice(0, cut)) === 'file') throw damaged(`“${path.slice(HOME.length + 1)}” is inside a file.`);
+    }
+  }
+  return out;
+}
+
+/** Restore into the home folder, all or nothing. Existing files are kept; clashes get a new name. */
 export async function importHome(fs: VirtualFileSystem, text: string): Promise<{ added: number; renamed: number }> {
-  let backup: Backup;
-  try { backup = JSON.parse(text) as Backup; } catch { throw new Error('This is not a NexoOS backup file.'); }
-  if (backup?.format !== 'nexo-os-backup' || backup.version !== 1 || !Array.isArray(backup.entries)) throw new Error('This is not a NexoOS backup file.');
-  const result = { added: 0, renamed: 0 };
-  // Check every path before writing anything: a crafted backup must not escape the home folder.
-  for (const e of backup.entries) {
-    if (typeof e.path !== 'string' || normalize(`/${e.path}`) !== `/${e.path}` || e.path.split('/')[0] === '.trash') throw new Error('This backup contains an unsafe path.');
-  }
-  for (const e of backup.entries) {
-    const path = join(HOME, e.path);
-    if (e.kind === 'directory') { await fs.mkdir(path, { recursive: true }); continue; }
-    const bytes = fromBase64(e.data);
-    const existing = await fs.readBytes(path).catch(() => null);
-    if (existing && existing.length === bytes.length && existing.every((b, i) => b === bytes[i])) continue;
-    const slash = path.lastIndexOf('/');
-    const dir = path.slice(0, slash);
-    await fs.mkdir(dir, { recursive: true });
-    const name = await fs.freeName(dir, path.slice(slash + 1));
-    if (name !== path.slice(slash + 1)) result.renamed++;
-    await fs.writeBytes(join(dir, name), bytes, { exclusive: true });
-    result.added++;
-  }
-  return result;
+  return fs.plant(parseBackup(text, fs.capacity));
 }

@@ -66,6 +66,11 @@ export class IndexedDbDriver implements FsDriver {
       deleteContent: async (id) => void (await request(contents.delete(id))),
       getUsage: async () => (await request<number | undefined>(meta.get('usage'))) ?? 0,
       setUsage: async (bytes) => void (await request(meta.put(bytes, 'usage'))),
+      getEpoch: async () => (await request<string | undefined>(meta.get('epoch'))) ?? '',
+      setEpoch: async (epoch) => void (await request(meta.put(epoch, 'epoch'))),
+      clear: async () => {
+        for (const store of [nodes, contents, meta]) await request(store.clear());
+      },
     };
 
     let result: T;
