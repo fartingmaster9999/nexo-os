@@ -109,6 +109,5 @@ Browser tests need `npx playwright install chromium` once, or `PW_CHANNEL=chrome
 
 ## License
 
-**Not chosen yet.** Nexo Labs has not selected a license, so no permission to reuse this code is
-granted beyond what GitHub's terms allow for public repositories. Bundled third-party software and
-fonts keep their own licenses, listed in [third-party-notices.txt](public/third-party-notices.txt).
+[MIT](LICENSE), copyright 2026 Nexo Labs. Bundled third-party software and fonts keep their own licenses,
+listed in [third-party-notices.txt](public/third-party-notices.txt).

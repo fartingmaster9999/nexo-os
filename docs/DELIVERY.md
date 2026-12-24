@@ -38,7 +38,7 @@ was written, in December 2026:
 - There are limits on file and package size. NexoOS is under 2 MB. See the
   [jsDelivr documentation](https://github.com/jsdelivr/jsdelivr) for current figures.
 - Its [terms](https://jsdelivr.com/terms/terms-of-use) forbid using it as general file hosting. It serves
-  open-source projects, so **choose a license before relying on it**.
+  open-source projects, which NexoOS is under the MIT license.
 - **Published versions are permanent.** Deleting a tag does not remove its files from the CDN.
 
 ## Releasing
