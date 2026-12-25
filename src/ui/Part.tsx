@@ -7,7 +7,7 @@ import { Button, EmptyState, Spinner } from './controls';
 export function Part<K extends PartName>({ name, children }: { name: K; children: (part: NonNullable<ReturnType<typeof usePart<K>>['part']>) => ReactNode }) {
   const { part, error, retry } = usePart(name);
   if (part) return children(part);
-  if (error) return <EmptyState icon={CircleAlert} title="This could not be downloaded"><p>Check your connection, then try again.</p><Button tone="accent" onClick={retry}>Try again</Button></EmptyState>;
+  if (error) return <div className="pointer-events-auto contents"><EmptyState icon={CircleAlert} title="This could not be downloaded"><p>Check your connection, then try again.</p><Button tone="accent" onClick={retry}>Try again</Button></EmptyState></div>;
   return <Wait />;
 }
 

@@ -24,6 +24,7 @@ interface State {
 
 const KEY = 'nexo.notifications';
 const LIMIT = 40;
+const JUST_NOW = 3000;
 
 /** Saved notifications, dropping anything malformed. */
 export function parseNotifications(raw: string | null): Notification[] {
@@ -50,10 +51,13 @@ export const useNotifications = create<State>(() => ({ items: parseNotifications
 const update = sharedValue<Notification[]>(KEY, {
   parse: parseNotifications,
   read: () => useNotifications.getState().items,
-  adopt: (list) => useNotifications.setState((s) => {
+  adopt: (list, read) => useNotifications.setState((s) => {
     // What this tab made itself is kept as it is: its button may be a function, which cannot be saved.
     const mine = new Map(s.items.map((n) => [n.id, n]));
-    const items = list.map((n) => mine.get(n.id) ?? n);
+    // Tabs that write at the same moment do not see each other. A list from storage that lacks what
+    // was only just added here is from before it, and not from someone who cleared it.
+    const missed = read ? s.items.filter((n) => Date.now() - n.at < JUST_NOW && !list.some((l) => l.id === n.id)) : [];
+    const items = [...missed, ...list.map((n) => mine.get(n.id) ?? n)].slice(0, LIMIT);
     return { items, unread: items.length > 0 && (s.unread || items.some((n) => !mine.has(n.id))), toasts: s.toasts.filter((id) => items.some((n) => n.id === id)) };
   }),
   text: (list) => JSON.stringify(list.map((n) => (n.action && !n.action.do ? { ...n, action: undefined } : n))),

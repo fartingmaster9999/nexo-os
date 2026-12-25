@@ -12,7 +12,7 @@ import { exportHome, parseBackup } from '@/system/backup';
 import { create, importFiles, moveToTrash, transfer } from '@/system/file-actions';
 import { mountFilesystem, vfs } from '@/system/filesystem';
 import { launch } from '@/system/launch';
-import { copyText, useNotifications } from '@/system/notifications';
+import { clearNotifications, copyText, notify, useNotifications } from '@/system/notifications';
 import { addRoutine, saveRoutines, useRoutines } from '@/system/routines';
 import { isSaved } from '@/system/session';
 import { DEFAULT_SETTINGS, startSettings, updateSettings, useSettings } from '@/system/settings';
@@ -234,6 +234,27 @@ describe('storage', () => {
 });
 
 describe('two tabs', () => {
+  it('a notice added as another tab saves its own list is not lost, yet clearing the list there works', () => {
+    const fromElsewhere = (list: object[]) => {
+      localStorage.setItem('nexo.notifications', JSON.stringify(list));
+      dispatchEvent(new StorageEvent('storage', { key: 'nexo.notifications' }));
+    };
+    const titles = () => useNotifications.getState().items.map((n) => n.title);
+    vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ['Date'] });
+    clearNotifications();
+    const run = vi.fn();
+    notify({ title: 'Mine', action: { label: 'Go', run } });
+    // Written before the other tab had heard of it.
+    fromElsewhere([{ id: 5, title: 'Theirs', at: Date.now(), tone: 'info' }]);
+    expect(titles()).toEqual(['Mine', 'Theirs']);
+    expect(useNotifications.getState().toasts).toHaveLength(1);
+    expect(useNotifications.getState().items[0]!.action!.run).toBe(run);
+    vi.setSystemTime(Date.now() + 10_000);
+    fromElsewhere([]);
+    expect(titles()).toEqual([]);
+    vi.useRealTimers();
+  });
+
   /** A second copy of the modules is a second tab: its own memory, the same localStorage. */
   async function secondTab() {
     vi.resetModules();

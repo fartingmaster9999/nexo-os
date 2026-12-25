@@ -1,18 +1,12 @@
-import { Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { APPS, getApp } from '@/apps/registry';
-import type { AppManifest } from '@/apps/types';
+import { Search } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { launch } from '@/system/launch';
-import { useSettings } from '@/system/settings';
 import { Button } from '@/ui/controls';
 import { cx } from '@/ui/cx';
-import { openMenu } from '@/ui/menu';
-import { effectiveRect, windowsOn } from '@/wm/core';
-import { useWm, wmActions } from '@/wm/store';
-import { setPinned } from './Dock';
+import { useWm } from '@/wm/store';
 import { useSearch, type Result } from './search';
 import { shell, useShell } from './state';
-import { useOverviewSlots } from './WindowLayer';
+import { Part } from '@/ui/Part';
 
 export function Overview() {
   const mode = useShell((s) => s.overview);
@@ -62,10 +56,7 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
             data-quiet-focus className="w-full bg-transparent text-base outline-none placeholder:text-dim" />
         </label>
         {query ? <Results items={results} selected={selected} query={query} searching={searching} /> : (
-          <>
-            <WorkspaceStrip />
-            {mode === 'apps' ? <AppGrid /> : <WindowTargets />}
-          </>
+          <Part name="popups">{(p) => <p.OverviewHome mode={mode} />}</Part>
         )}
       </div>
     </div>
@@ -100,144 +91,6 @@ function Results({ items, selected, query, searching }: { items: Result[]; selec
           ))}
         </div>
       ))}
-    </div>
-  );
-}
-
-// ── Apps ─────────────────────────────────────────────────────────────────────
-
-function AppGrid() {
-  return (
-    <ul aria-label="All apps" className="pointer-events-auto grid w-[min(52rem,100%)] flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] content-start gap-x-2 gap-y-4 overflow-auto px-5 pt-6 pb-8">
-      {APPS.filter((a) => !a.hidden).map((app, i) => <AppTile key={app.id} app={app} index={i} />)}
-    </ul>
-  );
-}
-
-function AppTile({ app, index }: { app: AppManifest; index: number }) {
-  const pinned = useSettings((s) => s.pinned.includes(app.id));
-  return (
-    <li className="animate-rise" style={{ animationDelay: `${index * 16}ms` }}>
-      <button type="button" title={app.description} onClick={() => launch(app.id)}
-        onContextMenu={(e) => openMenu(e, [
-          { label: 'Open', run: () => void launch(app.id) },
-          { label: pinned ? 'Unpin from dock' : 'Pin to dock', run: () => setPinned(app.id, !pinned) },
-        ], app.name)}
-        className="group flex w-full flex-col items-center gap-2 rounded-xl px-2 py-3.5 transition-colors hover:bg-white/9">
-        <span className="transition-transform duration-150 group-active:scale-92"><app.icon size={66} /></span>
-        <span className="max-w-full truncate font-medium">{app.name}</span>
-      </button>
-    </li>
-  );
-}
-
-// ── Windows and workspaces ───────────────────────────────────────────────────
-
-const workspaceAt = (x: number, y: number): number | null => {
-  const hit = document.elementsFromPoint(x, y).map((el) => el.closest<HTMLElement>('[data-workspace]')).find(Boolean);
-  return hit ? Number(hit.dataset.workspace) : null;
-};
-
-/** Click targets laid exactly over the live, scaled-down windows beneath. */
-function WindowTargets() {
-  const slots = useOverviewSlots();
-  const windows = useWm((s) => s.windows);
-  const drag = useShell((s) => s.overviewDrag);
-  const area = useWm((s) => s.area);
-  const entries = Object.entries(slots);
-
-  const start = (id: string) => (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    let moved = false;
-    const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
-      moved ||= Math.hypot(dx, dy) > 6;
-      if (moved) shell.set({ overviewDrag: { id, dx, dy } });
-    };
-    const end = (ev: PointerEvent) => {
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', end);
-      el.removeEventListener('pointercancel', end);
-      shell.set({ overviewDrag: null });
-      if (!moved || ev.type !== 'pointerup') return;
-      el.dataset.dragged = 'true';
-      const target = workspaceAt(ev.clientX, ev.clientY);
-      if (target !== null) wmActions.sendToWorkspace(id, target);
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-  };
-
-  if (!entries.length) return <p className="m-auto animate-fade pb-24 text-base text-dim">No open windows on this workspace</p>;
-  return (
-    <ul aria-label="Open windows" className="contents">
-      {entries.map(([id, r]) => {
-        const w = windows[id]!;
-        const Icon = getApp(w.appId)!.icon;
-        const lifted = drag?.id === id;
-        return (
-          <li key={id} className="group pointer-events-auto fixed" style={{ left: r.x, top: r.y, width: r.width, height: r.height, opacity: lifted ? 0 : 1 }}>
-            <button type="button" aria-label={`Switch to ${w.title}`} className="absolute inset-0 touch-none rounded-lg ring-accent transition-shadow group-hover:ring-3"
-              onPointerDown={start(id)}
-              onClick={(e) => {
-                if (e.currentTarget.dataset.dragged) { delete e.currentTarget.dataset.dragged; return; }
-                shell.closeOverview();
-                wmActions.focus(id);
-              }} />
-            <span className="pointer-events-none absolute -bottom-4 left-1/2 flex max-w-[min(94%,18rem)] -translate-x-1/2 animate-fade items-center gap-2 rounded-full bg-overlay px-3 py-1 font-medium shadow-lg ring-1 ring-line">
-              <Icon size={16} /><span className="truncate">{w.title}</span>
-            </span>
-            <button type="button" aria-label={`Close ${w.title}`} onClick={async () => { if (wmActions.isGuarded(id)) shell.closeOverview(); await wmActions.close(id); }}
-              className="absolute -top-2.5 -right-2.5 grid size-7 place-items-center rounded-full bg-overlay opacity-0 shadow-lg ring-1 ring-line-strong transition-opacity [@media(hover:none)]:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger-fill pointer-coarse:opacity-100">
-              <X size={14} />
-            </button>
-          </li>
-        );
-      })}
-      {drag && <li aria-hidden className="pointer-events-none fixed inset-x-0 text-center text-dim" style={{ top: area.y + 176 }}>Drop on a workspace to move the window there</li>}
-    </ul>
-  );
-}
-
-function WorkspaceStrip() {
-  const { workspace, workspaceCount, windows, order, area, compact, splits } = useWm();
-  const dragging = useShell((s) => s.overviewDrag !== null);
-  const [over, setOver] = useState<number | null>(null);
-  const height = compact ? 58 : 78;
-  const scale = height / area.height;
-
-  useEffect(() => {
-    if (!dragging) { setOver(null); return; }
-    const move = (e: PointerEvent) => setOver(workspaceAt(e.clientX, e.clientY));
-    addEventListener('pointermove', move);
-    return () => removeEventListener('pointermove', move);
-  }, [dragging]);
-
-  return (
-    <div role="group" aria-label="Workspaces" className="pointer-events-auto mt-4 flex max-w-full animate-rise gap-3 overflow-x-auto p-1">
-      {Array.from({ length: workspaceCount }, (_, i) => {
-        const list = windowsOn({ windows, order }, i).filter((w) => !w.minimized);
-        return (
-          <button key={i} type="button" data-workspace={i} aria-current={i === workspace} onClick={() => (i === workspace ? shell.closeOverview() : wmActions.switchWorkspace(i))}
-            aria-label={`Workspace ${i + 1}, ${list.length ? `${list.length} open` : 'empty'}`} title={`Workspace ${i + 1}`}
-            className={cx('relative shrink-0 overflow-hidden rounded-md bg-white/8 ring-2 transition-[box-shadow,background]', i === workspace ? 'ring-accent' : 'ring-white/10 hover:ring-white/30', over === i && 'bg-accent-soft ring-accent')}
-            style={{ width: area.width * scale, height }}>
-            {list.map((w) => {
-              const r = effectiveRect({ area, compact, splits }, w);
-              const Icon = getApp(w.appId)!.icon;
-              return (
-                <span key={w.id} className="absolute grid place-items-center rounded-[3px] bg-overlay ring-1 ring-white/16"
-                  style={{ left: (r.x - area.x) * scale, top: (r.y - area.y) * scale, width: r.width * scale, height: r.height * scale }}>
-                  <Icon size={Math.min(20, r.height * scale * 0.6)} />
-                </span>
-              );
-            })}
-          </button>
-        );
-      })}
     </div>
   );
 }
