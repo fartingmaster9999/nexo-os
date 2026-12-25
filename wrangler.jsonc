@@ -8,5 +8,7 @@
     "directory": "./dist",
     // A missing file is a 404, never the page.
     "not_found_handling": "none"
-  }
+  },
+  // Cloudflare builds other branches with "wrangler preview", which refuses to run without this.
+  "previews": {}
 }
