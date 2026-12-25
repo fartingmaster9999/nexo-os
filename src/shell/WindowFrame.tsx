@@ -53,12 +53,12 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
   const lastFocus = useRef<HTMLElement | null>(null);
   const slots = useMemo(() => ({ id, header, claimHeader }), [id, header]);
 
-  /** Put keyboard focus back wherever it last was in this window. */
+  /** Put keyboard focus back wherever it last was in this window, or in its text if it has not been there yet. */
   const takeFocus = useCallback(() => {
     const root = frame.current;
     const active = document.activeElement;
     if (!root || (root !== active && root.contains(active))) return;
-    const target = lastFocus.current?.isConnected ? lastFocus.current : root;
+    const target = lastFocus.current?.isConnected ? lastFocus.current : root.querySelector('textarea') ?? root;
     target.focus({ preventScroll: true });
   }, []);
   // Keyboard focus follows window focus.
