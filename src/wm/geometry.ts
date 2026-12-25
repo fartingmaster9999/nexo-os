@@ -2,7 +2,9 @@ export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
 export interface Rect extends Point, Size {}
 
-export type SnapZone = 'maximized' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+const SNAP_ZONES = ['maximized', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+export type SnapZone = (typeof SNAP_ZONES)[number];
+export const isSnapZone = (value: unknown): value is SnapZone => SNAP_ZONES.includes(value as SnapZone);
 export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 export const TITLEBAR = 42;

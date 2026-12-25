@@ -146,6 +146,26 @@ export class VirtualFileSystem {
     return decoder.decode(await this.readBytes(path));
   }
 
+  /** A folder with everything in it, except `skip`, as it is at one moment. */
+  tree(path: string, { skip, limit }: { skip: string; limit: number }): Promise<TreeEntry[]> {
+    return this.read(path, async (tx, at) => {
+      const found: { path: string; node: NodeRecord }[] = [];
+      const walk = async (dir: NodeRecord, from: string): Promise<void> => {
+        for (const node of (await tx.children(dir.id)).sort(compareEntries)) {
+          const next = p.join(from, node.name);
+          if (next === skip) continue;
+          found.push({ path: next, node });
+          if (node.kind === 'directory') await walk(node, next);
+        }
+      };
+      await walk(await this.needDir(tx, at), at);
+      if (found.reduce((sum, { node }) => sum + node.size, 0) > limit) throw new FsError('EFBIG', at);
+      const out: TreeEntry[] = [];
+      for (const { path: to, node } of found) out.push({ path: to, data: node.kind === 'directory' ? null : (await tx.readContent(node.id)) ?? new Uint8Array() });
+      return out;
+    });
+  }
+
   /** Total size and item count of a file or a whole tree. */
   measure(path: string): Promise<{ bytes: number; files: number; directories: number }> {
     return this.read(path, async (tx, at) => {
@@ -290,19 +310,22 @@ export class VirtualFileSystem {
   }
 
   /** Move or rename. `to` is the full destination path, not the folder to move into. */
-  move(from: string, to: string, options: { overwrite?: boolean } = {}): Promise<void> {
+  move(from: string, to: string, options: { overwrite?: boolean; id?: string } = {}): Promise<void> {
     return this.write(from, async (tx, src, touched) => {
       const dest = p.normalize(to);
       this.guard(src);
-      const node = await this.need(tx, src);
+      const node = await this.need(tx, src, options.id);
       if (src === dest) return;
       if (p.isInside(dest, src)) throw new FsError('EINVAL', src, 'Cannot move a folder into itself');
       const parent = await this.needDir(tx, p.dirname(dest));
-      await this.clearTarget(tx, node, dest, options.overwrite);
+      const replaced = await this.targetOf(tx, node, dest, options.overwrite);
+      if (replaced) await this.replace(tx, replaced, node, dest);
       const name = p.basename(dest);
       p.assertValidName(name);
-      const { trashedFrom: _dropped, ...rest } = node;
-      await tx.put({ ...rest, parentId: parent.id, name, mime: node.kind === 'file' ? mimeFor(name) : '', rev: node.rev + 1 });
+      const { trashedFrom, ...rest } = node;
+      // Something in the trash remembers where it came from, however it got there.
+      const origin = p.dirname(dest) !== p.TRASH ? undefined : trashedFrom ?? (p.isInside(src, p.TRASH) ? undefined : src);
+      await tx.put({ ...rest, ...(origin && { trashedFrom: origin }), parentId: parent.id, name, mime: node.kind === 'file' ? mimeFor(name) : '', rev: node.rev + 1 });
       touched.add(p.dirname(src)).add(p.dirname(dest)).add(src);
     });
   }
@@ -314,7 +337,17 @@ export class VirtualFileSystem {
       if (src === dest) throw new FsError('EINVAL', src, 'Source and destination are the same');
       if (p.isInside(dest, src)) throw new FsError('EINVAL', src, 'Cannot copy a folder into itself');
       const parent = await this.needDir(tx, p.dirname(dest));
-      await this.clearTarget(tx, node, dest, options.overwrite);
+      const replaced = await this.targetOf(tx, node, dest, options.overwrite);
+      if (replaced) {
+        // Written over rather than replaced, so that what it held stays in its history.
+        const data = (await tx.readContent(node.id)) ?? new Uint8Array();
+        await this.charge(tx, data.length - replaced.size, dest);
+        if (this.history) await this.keepVersion(tx, replaced, data, { always: true });
+        await tx.writeContent(replaced.id, data);
+        await tx.put({ ...replaced, size: data.length, modifiedAt: Date.now(), rev: replaced.rev + 1 });
+        touched.add(p.dirname(dest)).add(dest);
+        return;
+      }
       const clone = async (source: NodeRecord, target: NodeRecord, name: string): Promise<void> => {
         const made = await this.create(tx, target, name, source.kind);
         if (source.kind === 'file') {
@@ -365,7 +398,7 @@ export class VirtualFileSystem {
       await this.needVersion(tx, node, version);
       const data = (await tx.readContent(version)) ?? new Uint8Array();
       await this.charge(tx, data.length - node.size, at);
-      await this.keepVersion(tx, node, data, version);
+      await this.keepVersion(tx, node, data, { restoring: version });
       await tx.writeContent(node.id, data);
       await tx.put({ ...node, size: data.length, modifiedAt: Date.now(), rev: node.rev + 1 });
       touched.add(at).add(p.dirname(at));
@@ -392,11 +425,11 @@ export class VirtualFileSystem {
   // ── Trash ──────────────────────────────────────────────────────────────────
 
   /** Resolves to where the item is now. */
-  trash(path: string): Promise<string> {
+  trash(path: string, id?: string): Promise<string> {
     return this.write(path, async (tx, at, touched) => {
       this.guard(at);
       if (p.isInside(at, p.TRASH)) throw new FsError('EINVAL', at, 'Already in the trash');
-      const node = await this.need(tx, at);
+      const node = await this.need(tx, at, id);
       const bin = await this.ensureDir(tx, p.TRASH, touched);
       const name = await this.freeNameIn(tx, bin.id, node.name);
       await tx.put({ ...node, parentId: bin.id, name, trashedFrom: at, rev: node.rev + 1 });
@@ -406,9 +439,9 @@ export class VirtualFileSystem {
   }
 
   /** Put a trashed item back, recreating its folder if that has gone. Resolves to the final path. */
-  restore(path: string): Promise<string> {
+  restore(path: string, id?: string): Promise<string> {
     return this.write(path, async (tx, at, touched) => {
-      const node = await this.need(tx, at);
+      const node = await this.need(tx, at, id);
       if (!node.trashedFrom) throw new FsError('EINVAL', at, 'Item has no original location');
       const { trashedFrom, ...rest } = node;
       const dir = p.dirname(trashedFrom);
@@ -441,25 +474,41 @@ export class VirtualFileSystem {
    * Remember what `node` holds before `next` replaces it. A file saved every few seconds gets one
    * entry a minute, unless most of it is about to go. History never makes a write fail.
    */
-  private async keepVersion(tx: FsTx, node: NodeRecord, next: Uint8Array, restoring?: string): Promise<void> {
+  private async keepVersion(tx: FsTx, node: NodeRecord, next: Uint8Array, { restoring, always = false }: { restoring?: string; always?: boolean } = {}): Promise<void> {
     if (!node.size || node.size > MAX_VERSION_SIZE) return;
     const parentId = versionsOf(node.id);
     const kept = (await tx.children(parentId)).sort((a, b) => a.modifiedAt - b.modifiedAt);
     const now = Date.now();
     const last = Math.max(0, ...kept.map((v) => v.createdAt));
-    if (!restoring && now - last < VERSION_INTERVAL && next.length >= node.size / 2) return;
+    if (!restoring && !always && now - last < VERSION_INTERVAL && next.length >= node.size / 2) return;
     const old = await tx.readContent(node.id);
     if (!old || (old.length === next.length && old.every((byte, i) => byte === next[i]))) return;
-    while (kept.length >= MAX_VERSIONS) {
-      const at = leastUseful(kept.map((v) => (v.id === restoring ? NaN : v.modifiedAt)), now);
-      const [gone] = kept.splice(at, 1);
-      await this.charge(tx, -(await this.destroy(tx, gone!)), '');
-    }
+    await this.thin(tx, kept, MAX_VERSIONS - 1, restoring);
     if ((await tx.getUsage()) + node.size > this.capacity) return;
     const id = crypto.randomUUID();
     await tx.put({ id, parentId, name: id, kind: 'file', size: old.length, mime: node.mime, createdAt: now, modifiedAt: node.modifiedAt, rev: node.rev });
     await tx.writeContent(id, old);
     await this.charge(tx, old.length, '');
+  }
+
+  /** Remove the least useful of these versions, oldest first in the list, until `room` are left. */
+  private async thin(tx: FsTx, kept: NodeRecord[], room: number, spare?: string): Promise<void> {
+    while (kept.length > room) {
+      const [gone] = kept.splice(leastUseful(kept.map((v) => (v.id === spare ? NaN : v.modifiedAt)), Date.now()), 1);
+      await this.charge(tx, -(await this.destroy(tx, gone!)), '');
+    }
+  }
+
+  /** `next` is about to take the place of `old`. Its history goes on from what `old` held. */
+  private async replace(tx: FsTx, old: NodeRecord, next: NodeRecord, dest: string): Promise<void> {
+    if (!this.history) return this.charge(tx, -(await this.destroy(tx, old)), dest);
+    const parentId = versionsOf(next.id);
+    for (const v of await tx.children(versionsOf(old.id))) await tx.put({ ...v, parentId });
+    if (old.size && old.size <= MAX_VERSION_SIZE) {
+      const { trashedFrom: _none, ...rest } = old;
+      await tx.put({ ...rest, parentId, name: old.id, createdAt: Date.now() });
+    } else await this.charge(tx, -(await this.destroy(tx, old)), dest);
+    await this.thin(tx, (await tx.children(parentId)).sort((a, b) => a.modifiedAt - b.modifiedAt), MAX_VERSIONS);
   }
 
   /** Drop a file's earlier versions. Resolves to the space they took. */
@@ -571,8 +620,10 @@ export class VirtualFileSystem {
     return node;
   }
 
-  private async need(tx: FsTx, path: string): Promise<NodeRecord> {
+  /** With `id`, only that very item will do, not another that has taken its place. */
+  private async need(tx: FsTx, path: string, id?: string): Promise<NodeRecord> {
     const node = await this.find(tx, path);
+    if (id && node?.id !== id) throw new FsError('ENOENT', '', `“${p.basename(path)}” is no longer where it was`);
     if (!node) throw new FsError('ENOENT', path);
     return node;
   }
@@ -610,14 +661,14 @@ export class VirtualFileSystem {
     return node;
   }
 
-  /** Make room at `dest`, honouring `overwrite` for file-over-file only. */
-  private async clearTarget(tx: FsTx, source: NodeRecord, dest: string, overwrite = false): Promise<void> {
+  /** What is at `dest` already. Only a file may take the place of a file, and only with `overwrite`. */
+  private async targetOf(tx: FsTx, source: NodeRecord, dest: string, overwrite = false): Promise<NodeRecord | undefined> {
     const target = await this.find(tx, dest);
-    if (!target) return;
+    if (!target) return undefined;
     if (!overwrite) throw new FsError('EEXIST', dest);
     if (target.kind === 'directory') throw new FsError('EISDIR', dest);
     if (source.kind === 'directory') throw new FsError('ENOTDIR', dest);
-    await this.charge(tx, -(await this.destroy(tx, target)), dest);
+    return target;
   }
 
   private async destroy(tx: FsTx, node: NodeRecord): Promise<number> {

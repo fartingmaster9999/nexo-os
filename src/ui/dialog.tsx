@@ -19,22 +19,25 @@ export type DialogResult = 'confirm' | 'alternative' | 'cancel';
 
 /** Dialogs belong to a window id, or to "shell" for desktop-wide ones. */
 export const SHELL_SCOPE = 'shell';
-const useDialogs = create<Record<string, { spec: DialogSpec; resolve: (r: DialogResult) => void } | undefined>>(() => ({}));
+const useDialogs = create<Record<string, { id: number; spec: DialogSpec; resolve: (r: DialogResult) => void } | undefined>>(() => ({}));
+let nextId = 1;
 
 export function ask(scope: string, spec: DialogSpec): Promise<DialogResult> {
   useDialogs.getState()[scope]?.resolve('cancel');
   return new Promise((done) => {
+    const id = nextId++;
     const resolve = (result: DialogResult) => {
-      useDialogs.setState({ [scope]: undefined });
+      // One that was replaced while still busy must not close the one after it.
+      if (useDialogs.getState()[scope]?.id === id) useDialogs.setState({ [scope]: undefined });
       done(result);
     };
-    useDialogs.setState({ [scope]: { spec, resolve } });
+    useDialogs.setState({ [scope]: { id, spec, resolve } });
   });
 }
 
 export function DialogLayer({ scope }: { scope: string }) {
   const open = useDialogs((s) => s[scope]);
-  return open ? <Dialog key={open.spec.title} {...open} fixed={scope === SHELL_SCOPE} /> : null;
+  return open ? <Dialog key={open.id} spec={open.spec} resolve={open.resolve} fixed={scope === SHELL_SCOPE} /> : null;
 }
 
 function Dialog({ spec, resolve, fixed }: { spec: DialogSpec; resolve: (r: DialogResult) => void; fixed: boolean }) {
@@ -78,8 +81,9 @@ function Dialog({ spec, resolve, fixed }: { spec: DialogSpec; resolve: (r: Dialo
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="mt-2 flex flex-wrap justify-end gap-2">
           {spec.alternative && <Button className="mr-auto" onClick={() => resolve('alternative')}>{spec.alternative}</Button>}
-          <Button onClick={() => resolve('cancel')}>{spec.cancel ?? 'Cancel'}</Button>
-          <Button type="submit" tone={spec.tone ?? 'accent'} autoFocus={!spec.input} disabled={busy || (spec.input && !value.trim())}>{spec.confirm}</Button>
+          {/* Enter must not delete anything that was not read first. */}
+          <Button autoFocus={spec.tone === 'danger' && !spec.input} onClick={() => resolve('cancel')}>{spec.cancel ?? 'Cancel'}</Button>
+          <Button type="submit" tone={spec.tone ?? 'accent'} autoFocus={spec.tone !== 'danger' && !spec.input} disabled={busy || (spec.input && !value.trim())}>{spec.confirm}</Button>
         </div>
       </form>
     </Modal>
@@ -100,6 +104,8 @@ export function Modal({ label, children, onEscape, fixed = false }: { label: str
       <div ref={ref} role="dialog" aria-modal="true" aria-label={label} className="popover max-w-full overflow-hidden"
         onKeyDown={(e) => {
           if (e.key === 'Escape') { e.stopPropagation(); onEscape(); }
+          // A key still held down from before is not an answer to this.
+          if (e.repeat && (e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLTextAreaElement)) e.preventDefault();
           if (e.key !== 'Tab') return;
           const all = [...ref.current!.querySelectorAll<HTMLElement>('input,button:not(:disabled),[tabindex="0"]')];
           const edge = e.shiftKey ? all[0] : all.at(-1);

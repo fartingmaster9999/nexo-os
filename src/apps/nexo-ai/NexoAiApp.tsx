@@ -2,16 +2,16 @@ import { ArrowUp, Check, CircleAlert, History, Play, Save, Trash2, Undo2, X } fr
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { APPS, getApp } from '@/apps/registry';
 import type { AppProps } from '@/apps/types';
-import { HOME } from '@/fs/path';
+import { HOME, displayPath } from '@/fs/path';
 import { formatBytes, formatModified, plural } from '@/lib/format';
 import { ACTIONS, checkArgs, describe, getAction, perform, performAloud } from '@/shell/actions';
 import { clearActivity, useActivity, type Source } from '@/system/activity';
 import { vfs } from '@/system/filesystem';
 import { openPath } from '@/system/launch';
 import { flash, type ActionRef } from '@/system/notifications';
-import { addRoutine, saveRoutines, useRoutines, type Routine } from '@/system/routines';
+import { addRoutine, removeRoutine, updateRoutines, useRoutines, type Routine } from '@/system/routines';
 import { useSettings } from '@/system/settings';
-import { useUndo } from '@/system/undo';
+import { record, useUndo } from '@/system/undo';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { NexoAiIcon } from '@/ui/app-icons';
 import { Button, EmptyState, IconButton, Segmented } from '@/ui/controls';
@@ -53,6 +53,9 @@ function checkPlan(steps: ActionRef[]): string | null {
   }
   return null;
 }
+const undoLast = { label: 'Undo', run: () => void performAloud('undo', {}, 'desktop') };
+/** Where exactly, when a step names a file: two can have the same name. */
+const places = (args: ActionRef[1]) => ['path', 'folder'].flatMap((key) => (typeof args?.[key] === 'string' ? [displayPath(args[key])] : [])).join(' → ');
 /** Only looking and arranging: nothing that would need undoing. */
 const harmless = (steps: ActionRef[]) => steps.every(([id]) => getAction(id)?.risk === 'view');
 
@@ -166,7 +169,11 @@ function Answer({ turn, reply, onRun, onAsk }: { turn: Turn; reply: Reply; onRun
   const ready = turn.state === 'ready' && !harmless(steps);
   const save = () => win.ask({
     title: 'Save as a routine', body: 'It will be in search under this name, and in the Routines view.', confirm: 'Save', input: { label: 'Name', value: turn.request.slice(0, 60) },
-    submit: (name) => { flash(`Saved “${addRoutine({ name, windows: [], steps }).name}”`); },
+    submit: (name) => {
+      const made = addRoutine({ name, windows: [], steps });
+      record(`Save the routine “${made.name}”`, made.undo, 'system');
+      flash(`Saved “${made.name}”`, undoLast);
+    },
   });
   return (
     <Card>
@@ -179,7 +186,7 @@ function Answer({ turn, reply, onRun, onAsk }: { turn: Turn; reply: Reply; onRun
               <span className={cx('mt-0.5 grid size-5 shrink-0 place-items-center rounded-full', result ? (result.ok ? 'bg-ok/20 text-ok' : 'bg-danger/20 text-danger') : 'text-dim')}>
                 {result ? (result.ok ? <Check size={13} strokeWidth={3} /> : <X size={13} strokeWidth={3} />) : <Icon size={15} strokeWidth={1.9} />}
               </span>
-              <span className="min-w-0 break-words">{describe(id, args)}{result && !result.ok && <span className="block text-danger">{result.text}</span>}</span>
+              <span className="min-w-0 break-words">{describe(id, args)}{places(args) && <span className="block text-2xs break-all text-dim">{places(args)}</span>}{result && !result.ok && <span className="block text-danger">{result.text}</span>}</span>
             </li>
           );
         })}
@@ -213,13 +220,15 @@ function Routines() {
   const rename = (r: Routine) => win.ask({
     title: 'Rename routine', confirm: 'Rename', input: { label: 'Name', value: r.name },
     submit: (name) => {
-      if (routines.some((x) => x !== r && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Another routine has this name.');
-      saveRoutines(routines.map((x) => (x === r ? { ...r, name: name.slice(0, 60) } : x)));
+      updateRoutines((all) => {
+        if (all.some((x) => x.id !== r.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Another routine has this name.');
+        return all.map((x) => (x.id === r.id ? { ...x, name: name.slice(0, 60) } : x));
+      });
     },
   });
   const remove = (r: Routine) => {
-    saveRoutines(routines.filter((x) => x !== r));
-    flash(`Deleted “${r.name}”`, { label: 'Undo', run: () => { const now = useRoutines.getState().routines; if (!now.some((x) => x.id === r.id)) saveRoutines([...now, r]); } });
+    record(`Delete the routine “${r.name}”`, removeRoutine(r.id), 'system');
+    flash(`Deleted “${r.name}”`, undoLast);
   };
   return (
     <div className="min-h-0 flex-1 overflow-auto p-4">

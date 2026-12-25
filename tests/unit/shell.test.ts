@@ -120,7 +120,11 @@ describe('text tools and scripts', () => {
     expect((await nexo('nexo'))[1]).toContain('timer.start');
     expect((await nexo('nexo help timer.start'))[1]).toContain('quiet (optional)');
     for (const bad of ['nexo erase.everything', 'nexo timer.start five', 'nexo help constructor']) expect((await nexo(bad))[0], bad).toBe(2);
+    // An unset variable must not mean "this folder", nor a typing mistake "off".
+    for (const bad of ['nexo timer.start path=$UNSET', 'nexo timer.start minutes=']) expect((await nexo(bad))[0], bad).toBe(2);
     expect(asked).toHaveLength(2);
+    await nexo('nexo timer.start minutes=5 quiet=banana');
+    expect(asked.at(-1)).toEqual(['timer.start', { minutes: 5, quiet: 'banana' }]); // which the action refuses
     expect((await run('nexo')).status).toBe(2); // no desktop at all
   });
   it('remembers commands it is given back', async () => {

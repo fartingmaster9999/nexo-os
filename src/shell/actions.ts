@@ -1,24 +1,24 @@
 import { AppWindow, CircleX, Clock, Columns2, Copy, Expand, FilePlus, FileText, FolderOpen, FolderPlus, Grid2x2, House, Image, LayoutGrid, Maximize, Minus, Moon, NotebookPen, PanelLeft, PencilLine, Play, RotateCcw, RotateCw, Save, Settings as SettingsIcon, SunMoon, ToggleRight, Trash2, Undo2 } from 'lucide-react';
 import { APPS, getApp } from '@/apps/registry';
-import { errorText } from '@/fs/errors';
+import { FsError, errorText } from '@/fs/errors';
 import { DESKTOP, HOME, TRASH, basename, dirname, isInside, normalize } from '@/fs/path';
 import { formatSpan, plural } from '@/lib/format';
 import type { Action, Outcome, Param, Value, Values } from '@/system/action-types';
 import { logActivity, type Source } from '@/system/activity';
-import { create, moveToTrash, rename, transfer } from '@/system/file-actions';
+import { create, moveToTrash, rename, stop, transfer } from '@/system/file-actions';
 import { vfs } from '@/system/filesystem';
-import { launch, openPath } from '@/system/launch';
+import { launch, openEntry } from '@/system/launch';
 import { flash, notify, type ActionRef } from '@/system/notifications';
 import { addRoutine, useRoutines, type Routine } from '@/system/routines';
 import { toSaved, type SavedWindow } from '@/system/session';
 import { useSettings, type Settings } from '@/system/settings';
-import { startTimer, useTimers, cancelTimer } from '@/system/timers';
+import { cancelTimer, focusTimer, resumeTimer, startTimer, type Timer } from '@/system/timers';
 import { record, redo, settingsStep, undo, useUndo, type Step } from '@/system/undo';
 import { ACCENTS } from '@/theme/accents';
 import { WALLPAPERS } from '@/theme/wallpapers';
 import { SHELL_SCOPE, ask } from '@/ui/dialog';
-import { MAX_WORKSPACES, windowsOn } from '@/wm/core';
-import type { SnapZone } from '@/wm/geometry';
+import { MAX_WORKSPACES, placing, windowsOn, type Placing } from '@/wm/core';
+import type { SnapZone, Split } from '@/wm/geometry';
 import { recentlyClosed, useWm, wmActions } from '@/wm/store';
 import { restartSafely, toggleFullscreen } from './power';
 import { shell } from './state';
@@ -56,31 +56,37 @@ function pick(app: Value | undefined, source?: Source): string {
 const target = (args: Values) => (args.app ? appName(args.app) : 'the front window');
 const hasWindow = () => front() !== undefined;
 
-/** Put every window that still exists back where it is now. */
-function arrangement(): Step {
-  const before = useWm.getState();
-  return async () => {
-    const back = arrangement();
-    useWm.setState((s) => ({
-      splits: before.splits,
-      windows: Object.fromEntries(Object.entries(s.windows).map(([id, w]) => {
-        const was = before.windows[id];
-        return [id, was ? { ...w, rect: was.rect, snap: was.snap, minimized: was.minimized, workspace: was.workspace } : w];
-      })),
-    }));
-    return back;
-  };
-}
+/** Put these windows, and the lines between tiles on these workspaces, back. Whatever has closed since is left out. */
+const layoutStep = (places: Record<string, Placing>, splits: Record<number, Split | undefined>): Step => async () => {
+  const s = useWm.getState();
+  const here = Object.fromEntries(Object.entries(places).filter(([id]) => s.windows[id]));
+  const back = layoutStep(Object.fromEntries(Object.keys(here).map((id) => [id, placing(s.windows[id]!)])), Object.fromEntries(Object.keys(splits).map((n) => [n, s.splits[Number(n)]])));
+  wmActions.putBack(here, splits);
+  return back;
+};
+/** Move windows about. Only what that changed is remembered, so undo leaves the rest where it is by then. */
 const arrange = (work: () => void, text: string): Outcome => {
-  const back = arrangement();
+  const before = useWm.getState();
   work();
-  return { text, undo: back };
+  const after = useWm.getState();
+  const moved = Object.entries(before.windows).filter(([id, was]) => {
+    const now = after.windows[id];
+    return now && (now.rect !== was.rect || now.snap !== was.snap || now.minimized !== was.minimized || now.workspace !== was.workspace);
+  });
+  const lines = Array.from({ length: MAX_WORKSPACES }, (_, n) => n).filter((n) => before.splits[n] !== after.splits[n]);
+  return {
+    text,
+    ...((moved.length || lines.length) && { undo: layoutStep(Object.fromEntries(moved.map(([id, w]) => [id, placing(w)])), Object.fromEntries(lines.map((n) => [n, before.splits[n]]))) }),
+  };
 };
 const settle = async (change: Partial<Settings>, text: string): Promise<Outcome> => ({ text, undo: await settingsStep(change)() });
 
-const startStep = (length: number, label: string): Step => async () => {
-  const { id } = startTimer(length, label);
-  return async () => { cancelTimer(id); return startStep(length, label); };
+/** Take a timer away again, and set it going once more on redo, if its time is not over by then. */
+const timerStep = (id: string, before?: Timer): Step => async () => {
+  const gone = cancelTimer(id);
+  if (!gone) throw new Error('This timer has already gone off');
+  if (before && before.at > Date.now()) resumeTimer(before);
+  return async () => { resumeTimer(gone); return timerStep(id, before); };
 };
 
 /** Windows of this workspace as a routine remembers them. Nexo AI is where routines are made, not part of one. */
@@ -107,14 +113,16 @@ function openWindows(windows: SavedWindow[], split: Routine['split']): void {
 }
 
 /** Run a routine from the top. It stops at the first step that fails or is turned down. */
-export async function runRoutine(routine: Routine): Promise<Outcome> {
-  if (running.has(routine.id)) throw new Error('This routine starts itself');
+export async function runRoutine(routine: Routine, source?: Source): Promise<Outcome> {
+  if (running.has(routine.id)) throw new Error(source === 'routine' ? 'This routine starts itself' : 'This routine is already running');
+  if (!running.size) stepsLeft = MOST_STEPS;
   running.add(routine.id);
   try {
     if (routine.windows.length) openWindows(routine.windows, routine.split);
     for (const [id, args] of routine.steps) {
+      if (stepsLeft-- <= 0) throw new Error(`Stopped after ${MOST_STEPS} steps`);
       const result = await perform(id, args, 'routine');
-      if (!result.ok) throw new Error(`Stopped at “${describe(id, args)}”. ${result.text}`);
+      if (!result.ok) throw new (result.declined ? Declined : Error)(`Stopped at “${describe(id, args)}”. ${result.text}`);
     }
     return { text: `Ran ${routine.name}` };
   } finally {
@@ -122,6 +130,9 @@ export async function runRoutine(routine: Routine): Promise<Outcome> {
   }
 }
 const running = new Set<string>();
+/** Routines can run routines. A few that do could otherwise add up to thousands of steps. */
+const MOST_STEPS = 100;
+let stepsLeft = 0;
 const routineChoices = (): Param => ({ type: 'choice', about: 'Which routine', choices: () => useRoutines.getState().routines.map((r) => ({ value: r.id, label: r.name })) });
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -165,20 +176,28 @@ export const ACTIONS: readonly Action[] = [
     id: 'window.close', title: 'Close window', icon: CircleX, risk: 'view', keywords: 'quit exit', available: hasWindow,
     params: { app: appParam('Close every window of this app. The front window otherwise', true) }, say: (a) => (a.app ? `Close ${appName(a.app)}` : 'Close the front window'),
     run: async (a, by) => {
-      if (!a.app) { await wmActions.close(pick(undefined, by)); return; }
-      pick(a.app);
-      for (const w of Object.values(useWm.getState().windows)) if (w.appId === a.app) await wmActions.close(w.id);
-      return { text: `Closed ${appName(a.app)}` };
+      const one = pick(a.app, by);
+      // Apps with unsaved work ask first, and may stay open.
+      for (const id of a.app ? useWm.getState().order : [one]) {
+        const w = useWm.getState().windows[id];
+        if (w && !w.closing && (!a.app || w.appId === a.app) && !await wmActions.close(id)) throw new Declined(`${appName(w.appId)} is still open`);
+      }
+      return { text: a.app ? `Closed ${appName(a.app)}` : 'Closed the window' };
     },
   },
   {
     id: 'window.closeAll', title: 'Close all windows', icon: CircleX, risk: 'view', keywords: 'quit everything', available: () => Object.keys(useWm.getState().windows).length > 0,
     params: { except: appParam('An app to leave open', true) }, say: (a) => (a.except ? `Close everything except ${appName(a.except)}` : 'Close all windows'),
     run: async (a) => {
-      let count = 0;
-      // Apps with unsaved work ask first, and may stay open.
-      for (const id of useWm.getState().order) if (useWm.getState().windows[id]?.appId !== a.except && await wmActions.close(id)) count++;
-      return { text: `Closed ${plural(count, 'window')}` };
+      let [closed, open] = [0, 0];
+      for (const id of useWm.getState().order) {
+        const w = useWm.getState().windows[id];
+        if (!w || w.closing || w.appId === a.except) continue;
+        if (await wmActions.close(id)) closed++;
+        else open++;
+      }
+      if (open) throw new Declined(`Closed ${plural(closed, 'window')}. ${open} ${open === 1 ? 'is' : 'are'} still open`);
+      return { text: `Closed ${plural(closed, 'window')}` };
     },
   },
   {
@@ -194,14 +213,14 @@ export const ACTIONS: readonly Action[] = [
   { id: 'desktop.show', title: 'Show the desktop', icon: House, risk: 'view', keywords: 'hide minimize all windows', run: () => arrange(wmActions.toggleDesktop, 'Done') },
   {
     id: 'workspace.go', title: 'Go to a workspace', icon: LayoutGrid, risk: 'view', keywords: 'switch desktop',
-    params: { number: { type: 'number', min: 1, max: MAX_WORKSPACES, about: 'Counted from 1' } },
+    params: { number: { type: 'number', whole: true, min: 1, max: MAX_WORKSPACES, about: 'Counted from 1' } },
     offers: () => Array.from({ length: useWm.getState().workspaceCount }, (_, i) => i).filter((i) => i !== useWm.getState().workspace).map((i) => ({ title: `Go to workspace ${i + 1}`, args: { number: i + 1 } })),
     say: (a) => `Go to workspace ${a.number}`,
     run: (a) => { wmActions.switchWorkspace(Number(a.number) - 1); },
   },
   {
     id: 'window.send', title: 'Move window to a workspace', icon: LayoutGrid, risk: 'view', keywords: 'send', available: hasWindow, offers: () => [],
-    params: { number: { type: 'number', min: 1, max: MAX_WORKSPACES, about: 'Counted from 1' }, app: appParam('The front window otherwise', true) },
+    params: { number: { type: 'number', whole: true, min: 1, max: MAX_WORKSPACES, about: 'Counted from 1' }, app: appParam('The front window otherwise', true) },
     say: (a) => `Move ${target(a)} to workspace ${a.number}`,
     run: (a, by) => { const id = pick(a.app, by); return arrange(() => wmActions.sendToWorkspace(id, Number(a.number) - 1), 'Moved'); },
   },
@@ -209,7 +228,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: 'file.open', title: 'Open a file or folder', icon: FolderOpen, risk: 'view', offers: () => [],
     params: { path: { type: 'path', about: 'What to open' } }, say: (a) => `Open ${quote(a.path)}`,
-    run: async (a) => { shell.closeOverview(); await openPath(String(a.path)); },
+    run: async (a) => { shell.closeOverview(); await openEntry(String(a.path)); },
   },
   {
     id: 'file.folder', title: 'New folder on the desktop', icon: FolderPlus, risk: 'change', keywords: 'create make directory',
@@ -227,7 +246,7 @@ export const ACTIONS: readonly Action[] = [
     run: async (a) => {
       const dir = folder(a);
       const path = await create(dir, String(a.name ?? await vfs().freeName(dir, 'Untitled.txt')), 'file', String(a.text ?? ''));
-      await openPath(path);
+      await openEntry(path);
       return { text: `Created ${quote(path)}` };
     },
   },
@@ -238,7 +257,7 @@ export const ACTIONS: readonly Action[] = [
     run: async (a) => {
       const [path, to] = [own(a.path), own(a.folder)];
       if (dirname(path) === to) return { text: `${quote(path)} is already there` };
-      if (!(await transfer([path], to, 'move')).length) throw new Error(`Could not move ${quote(path)}`);
+      await transfer([path], to, 'move', stop);
       return { text: `Moved ${quote(path)} to ${quote(to)}` };
     },
   },
@@ -247,8 +266,7 @@ export const ACTIONS: readonly Action[] = [
     params: { path: { type: 'path', about: 'What to copy' }, folder: { type: 'path', about: 'The folder to put the copy in' } },
     say: (a) => `Copy ${quote(a.path)} to ${quote(a.folder)}`,
     run: async (a) => {
-      const [made] = await transfer([own(a.path)], own(a.folder), 'copy');
-      if (!made) throw new Error(`Could not copy ${quote(a.path)}`);
+      const [made] = await transfer([own(a.path)], own(a.folder), 'copy', stop);
       return { text: `Made ${quote(made)}` };
     },
   },
@@ -263,9 +281,7 @@ export const ACTIONS: readonly Action[] = [
     params: { path: { type: 'path', about: 'What to throw away' } }, say: (a) => `Move ${quote(a.path)} to the trash`,
     run: async (a) => {
       const path = own(a.path);
-      await vfs().stat(path);
-      await moveToTrash([path]);
-      if (await vfs().exists(path)) throw new Error(`Could not move ${quote(path)} to the trash`);
+      await moveToTrash([path], stop);
       return { text: `Moved ${quote(path)} to the trash` };
     },
   },
@@ -328,22 +344,28 @@ export const ACTIONS: readonly Action[] = [
     say: (a) => (a.label ? `Remind you in ${formatSpan(Number(a.minutes) * 60_000)}: ${a.label}` : `Start a timer for ${formatSpan(Number(a.minutes) * 60_000)}`),
     run: (a) => {
       const length = Number(a.minutes) * 60_000;
-      return startStep(length, String(a.label ?? 'Timer'))().then((undo) => ({ text: `${a.label ? 'Reminder' : 'Timer'} set for ${formatSpan(length)}`, undo }));
+      const { id } = startTimer(length, String(a.label ?? 'Timer'));
+      return { text: `${a.label ? 'Reminder' : 'Timer'} set for ${formatSpan(length)}`, undo: timerStep(id) };
     },
   },
   {
     id: 'focus.start', title: 'Start a focus session', icon: Moon, risk: 'change', keywords: 'concentrate quiet pomodoro work',
     params: { minutes: { type: 'number', min: 1, max: 480, about: 'How long. 25 minutes otherwise', optional: true } },
     say: (a) => `Focus for ${formatSpan(Number(a.minutes ?? 25) * 60_000)}, holding back notifications`,
-    run: (a) => { startTimer(Number(a.minutes ?? 25) * 60_000, 'Focus', true); return { text: `Focusing for ${formatSpan(Number(a.minutes ?? 25) * 60_000)}. Notifications are held back until then` }; },
+    run: (a) => {
+      const [length, before] = [Number(a.minutes ?? 25) * 60_000, focusTimer()];
+      const { id } = startTimer(length, 'Focus', true);
+      return { text: `Focusing for ${formatSpan(length)}. Notifications are held back until then`, undo: timerStep(id, before) };
+    },
   },
   {
-    id: 'focus.stop', title: 'End the focus session', icon: Moon, risk: 'change', keywords: 'stop cancel', available: () => useTimers.getState().timers.some((t) => t.focus),
+    id: 'focus.stop', title: 'End the focus session', icon: Moon, risk: 'change', keywords: 'stop cancel', available: () => focusTimer() !== undefined,
     run: () => {
-      const timer = useTimers.getState().timers.find((t) => t.focus);
+      const timer = focusTimer();
       if (!timer) throw new Error('There is no focus session');
       cancelTimer(timer.id);
-      return { text: 'The focus session is over' };
+      const again: Step = async () => { resumeTimer(timer); return timerStep(timer.id); };
+      return { text: 'The focus session is over', undo: again };
     },
   },
 
@@ -351,7 +373,7 @@ export const ACTIONS: readonly Action[] = [
     id: 'routine.run', title: 'Run a routine', icon: Play, risk: 'change', params: { routine: routineChoices() }, keywords: 'scene layout',
     offers: () => useRoutines.getState().routines.map((r) => ({ title: `Run “${r.name}”`, args: { routine: r.id } })),
     say: (a) => `Run “${useRoutines.getState().routines.find((r) => r.id === a.routine)?.name}”`,
-    run: (a) => runRoutine(useRoutines.getState().routines.find((r) => r.id === a.routine)!),
+    run: (a, by) => runRoutine(useRoutines.getState().routines.find((r) => r.id === a.routine)!, by),
   },
   {
     id: 'routine.save', title: 'Save this desktop as a routine', icon: Save, risk: 'change', keywords: 'layout scene session windows remember', available: hasWindow,
@@ -360,8 +382,9 @@ export const ACTIONS: readonly Action[] = [
       const desk = captureDesktop();
       if (!desk.windows.length) throw new Error('There are no windows here to save');
       let name = String(a.name ?? '');
-      if (!name && await ask(SHELL_SCOPE, { title: 'Save this desktop', body: 'Running it later opens these windows again, in the same places.', confirm: 'Save', input: { label: 'Name', value: 'My desktop' }, submit: (v) => { name = v; } }) !== 'confirm') return;
-      return { text: `Saved “${addRoutine({ name, ...desk, steps: [] }).name}”. Find it by name in search` };
+      if (!name && await ask(SHELL_SCOPE, { title: 'Save this desktop', body: 'Running it later opens these windows again, in the same places.', confirm: 'Save', input: { label: 'Name', value: 'My desktop' }, submit: (v) => { name = v; } }) !== 'confirm') throw new Declined('Nothing was saved');
+      const made = addRoutine({ name, ...desk, steps: [] });
+      return { text: `Saved “${made.name}”. Find it by name in search`, undo: made.undo };
     },
   },
 
@@ -377,7 +400,7 @@ export const ACTIONS: readonly Action[] = [
   },
   { id: 'system.fullscreen', title: 'Toggle full screen', icon: Expand, risk: 'view', keywords: 'browser', run: () => toggleFullscreen() },
   { id: 'system.suspend', title: 'Suspend', icon: Moon, risk: 'view', keywords: 'sleep rest screen', run: () => shell.set({ suspended: true, overview: 'closed' }) },
-  { id: 'system.restart', title: 'Restart NexoOS', icon: RotateCw, risk: 'view', keywords: 'reload refresh', run: () => restartSafely() },
+  { id: 'system.restart', title: 'Restart NexoOS', icon: RotateCw, risk: 'view', keywords: 'reload refresh', run: async () => { if (!await restartSafely()) throw new Declined('NexoOS is still running'); } },
   { id: 'system.guide', title: 'Set up and learn NexoOS', icon: FileText, risk: 'view', keywords: 'help tour tips shortcuts onboarding', run: () => { launch('guide'); } },
 ];
 
@@ -411,7 +434,7 @@ export function checkArgs(action: Action, raw: unknown = {}): Values {
     }
     const fail = (what: string) => { throw new Error(`“${key}” must be ${what}`); };
     if (param.type === 'number') {
-      if (typeof value !== 'number' || !(value >= param.min && value <= param.max)) fail(`a number from ${param.min} to ${param.max}`);
+      if (typeof value !== 'number' || !(value >= param.min && value <= param.max) || (param.whole && !Number.isInteger(value))) fail(`a ${param.whole ? 'whole ' : ''}number from ${param.min} to ${param.max}`);
     } else if (param.type === 'boolean') {
       if (typeof value !== 'boolean') fail('true or false');
     } else if (typeof value !== 'string' || !value.trim()) fail('some text');
@@ -423,13 +446,20 @@ export function checkArgs(action: Action, raw: unknown = {}): Values {
   return out;
 }
 
+/**
+ * What an action is about to do, for the person who has to agree. Characters that turn text around
+ * are left out: they could make one file look like another.
+ */
+const words = (action: Action, args: Values) => (action.say?.(args) ?? action.title).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
 export function describe(id: string, args?: Record<string, Value>): string {
   const action = byId.get(id);
   if (!action) return id;
-  try { return action.say?.(checkArgs(action, args)) ?? action.title; } catch { return action.title; }
+  try { return words(action, checkArgs(action, args)); } catch { return action.title; }
 }
 
-export interface Result { ok: boolean; text: string }
+/** `declined` is a no from the person at the screen, which is not a fault to report to them. */
+export interface Result { ok: boolean; text: string; declined?: boolean }
+class Declined extends Error {}
 
 /** Run one action. Never throws: the result says what happened, and the activity log keeps it. */
 export async function perform(id: string, raw: unknown, source: Source): Promise<Result> {
@@ -439,15 +469,16 @@ export async function perform(id: string, raw: unknown, source: Source): Promise
   try {
     if (!action) throw new Error(`NexoOS has no action called “${id}”`);
     const args = checkArgs(action, raw);
-    text = action.say?.(args) ?? action.title;
+    text = words(action, args);
     if (action.risk === 'danger' && await ask(SHELL_SCOPE, { title: `${action.title}?`, body: `${text}. This cannot be undone.`, confirm: action.title, tone: 'danger' }) !== 'confirm') {
-      return { ok: false, text: 'You decided against it.' };
+      throw new Declined('You decided against it.');
     }
     const outcome = (await action.run(args, source)) ?? {};
     if (outcome.undo) record(text, outcome.undo, 'system');
     result = { ok: true, text: outcome.text ?? text };
   } catch (error) {
-    result = { ok: false, text: errorText(error) };
+    if (error instanceof Declined) return { ok: false, text: error.message, declined: true };
+    result = { ok: false, text: error instanceof FsError ? error.reason : errorText(error) };
   }
   // Looking around is not worth a record. Anything that failed is.
   if (!result.ok || action?.risk !== 'view') logActivity({ source, action: id, text: result.ok ? text : `${text}: ${result.text}`, ok: result.ok });
@@ -457,9 +488,9 @@ export async function perform(id: string, raw: unknown, source: Source): Promise
 /** Run an action the user picked themselves, and tell them how it went. */
 export async function performAloud(id: string, args: unknown, source: Source): Promise<void> {
   const undoable = useUndo.getState().past;
-  const { ok, text } = await perform(id, args, source);
+  const { ok, text, declined } = await perform(id, args, source);
   if (!ok) {
-    if (text !== 'You decided against it.') notify({ title: 'That did not work', body: text, tone: 'error' });
+    if (!declined) notify({ title: 'That did not work', body: text, tone: 'error' });
   } else if (byId.get(id)?.risk !== 'view') {
     const changed = useUndo.getState().past !== undoable && id !== 'undo' && id !== 'redo';
     flash(text, changed ? { label: 'Undo', run: () => void performAloud('undo', {}, 'desktop') } : undefined);
@@ -474,7 +505,7 @@ export const actionCatalog = () => ACTIONS.map(({ id, title, risk, params = {} }
   input_schema: {
     type: 'object', additionalProperties: false, required: Object.keys(params).filter((k) => !params[k]!.optional),
     properties: Object.fromEntries(Object.entries(params).map(([key, p]) => [key, {
-      description: p.about, type: p.type === 'number' || p.type === 'boolean' ? p.type : 'string',
+      description: p.about, type: p.type === 'number' ? (p.whole ? 'integer' : 'number') : p.type === 'boolean' ? 'boolean' : 'string',
       ...(p.type === 'number' && { minimum: p.min, maximum: p.max }), ...(p.type === 'text' && p.max && { maxLength: p.max }),
       ...(p.type === 'choice' && { enum: p.choices().map((c) => c.value) }),
     }])),

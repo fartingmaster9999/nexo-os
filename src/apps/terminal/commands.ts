@@ -568,7 +568,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
         const key = arg.slice(0, at), text = arg.slice(at + 1);
         const type = Object.hasOwn(properties, key) ? properties[key]!.type : '';
         // Paths may be given the way every other command takes them.
-        values[key] = type === 'number' ? Number(text) : type === 'boolean' ? /^(on|yes|true|1)$/i.test(text) : key === 'path' || key === 'folder' ? resolve(ctx.cwd, text) : text;
+        // An empty one is a mistake, such as a variable that is not set, and must not become this folder.
+        if (!text) throw new UsageError(`${key} is empty`);
+        values[key] = type === 'number' || type === 'integer' ? Number(text) : type === 'boolean' && /^(on|yes|true|1|off|no|false|0)$/i.test(text) ? /^(on|yes|true|1)$/i.test(text) : key === 'path' || key === 'folder' ? resolve(ctx.cwd, text) : text;
       }
       const { ok, text } = await desktop.perform(name, values);
       if (ok) ctx.out(`${text}\n`);

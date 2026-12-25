@@ -37,6 +37,8 @@ const HOME = '/home/nexo';
 const PLACES: Record<string, string> = {
   home: HOME, desktop: `${HOME}/Desktop`, documents: `${HOME}/Documents`, downloads: `${HOME}/Downloads`, pictures: `${HOME}/Pictures`, notes: `${HOME}/Documents/Notes`,
 };
+/** Not simply PLACES[name], which also knows words like "constructor". */
+const placeOf = (name: string): string | undefined => (Object.hasOwn(PLACES, name.toLowerCase()) ? PLACES[name.toLowerCase()] : undefined);
 const SETTINGS: [RegExp, string][] = [
   [/^(?:the )?(?:night ?(?:light|mode|shift)|blue light filter|warm colou?rs)$/, 'nightLight'], [/^(?:the )?(?:do not disturb|dnd|quiet mode|silent mode)$/, 'doNotDisturb'],
   [/^(?:the )?(?:reduced? motion|reduce animations)$/, 'reduceMotion'], [/^(?:the )?(?:dock )?auto-?hid(?:e|ing)(?: (?:for )?(?:the )?dock)?$/, 'dockAutohide'],
@@ -86,7 +88,7 @@ function rules(world: World, original: string, plain: (s: string) => string) {
   const item = async (text: string, folder = false): Promise<string> => {
     const name = text.trim().replace(/^(?:the|my)\s+/i, '').replace(/\s+(?:file|folder|document)$/i, '');
     if (name.startsWith('/')) return name;
-    const place = PLACES[name.toLowerCase()];
+    const place = placeOf(name);
     if (place) return place;
     const all = (await world.find(name)).filter((i) => !folder || i.kind === 'directory');
     const stem = (i: Item) => i.name.replace(/\.[^.]+$/, '').toLowerCase();
@@ -94,7 +96,7 @@ function rules(world: World, original: string, plain: (s: string) => string) {
     const best = [same((i) => i.name.toLowerCase() === name.toLowerCase()), same((i) => stem(i) === name.toLowerCase()), all].find((l) => l.length) ?? [];
     if (!best.length) throw unclear(`I could not find ${folder ? 'a folder' : 'anything'} called “${name}” in your home folder.`);
     if (best.length > 1) {
-      throw new Stop({ kind: 'choose', text: `Which “${name}” do you mean?`, options: best.slice(0, 6).map((i) => ({ label: i.path.replace(HOME, '~'), request: original.replace(original.includes(`"${text.trim()}"`) ? `"${text.trim()}"` : text.trim(), `"${i.path}"`) })) });
+      throw new Stop({ kind: 'choose', text: `Which “${name}” do you mean?`, options: best.slice(0, 6).map((i) => ({ label: i.path.replace(HOME, '~'), request: original.replace(original.includes(`"${text.trim()}"`) ? `"${text.trim()}"` : text.trim(), () => `"${i.path}"`) })) });
     }
     return best[0]!.path;
   };
@@ -175,7 +177,7 @@ function rules(world: World, original: string, plain: (s: string) => string) {
       if (routine) return [['routine.run', { routine: routine.id }]];
       const pane = PANES.find((p) => name === `${p} settings` || name === `settings for ${p}`);
       if (pane) return [['settings.open', { pane }]];
-      const place = PLACES[name];
+      const place = placeOf(name);
       // "Notes" is an app as well as a folder, and the app is what people mean.
       const id = app(what!);
       if (id && !(place && name !== 'notes')) return [['app.open', { app: id }]];

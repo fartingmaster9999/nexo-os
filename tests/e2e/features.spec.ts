@@ -271,6 +271,40 @@ test('the guide notices what has been tried', async ({ os, page }) => {
   await expect(w).toHaveCount(0);
 });
 
+test('holding Enter in search cannot empty the trash', async ({ os, page }) => {
+  await page.getByRole('group', { name: 'Desktop' }).getByRole('button', { name: 'Welcome.md' }).click();
+  await page.keyboard.press('Delete');
+  await expect(os.dock('Trash')).toHaveAccessibleName(/1 item|full/);
+  await search(page, 'empty the trash');
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.down('Enter'); // every one after the first is a repeat
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up('Enter');
+  const question = page.getByRole('dialog', { name: 'Empty the trash?' });
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(os.dock('Trash')).toHaveAccessibleName(/1 item|full/);
+  await question.getByRole('button', { name: 'Empty the trash' }).click();
+  await expect(os.dock('Trash')).toHaveAccessibleName(/empty/);
+});
+
+test('a timer goes off once, whichever tab it was set in, and both know of it', async ({ os, page, context }) => {
+  const other = await context.newPage();
+  await other.goto('./');
+  await expect(other.getByRole('navigation', { name: 'Dock' })).toBeVisible();
+  await page.bringToFront();
+  const w = await terminal(os);
+  await os.shell(w, 'nexo timer.start minutes=0.05 label=Tea');
+  const toast = (tab: typeof page) => tab.getByText('Tea', { exact: true });
+  await expect(async () => expect(await toast(page).count() + await toast(other).count()).toBe(1)).toPass({ timeout: 8000 });
+  await page.waitForTimeout(2500);
+  expect(await toast(page).count() + await toast(other).count()).toBe(1);
+  for (const tab of [page, other]) {
+    expect(await tab.evaluate(() => (JSON.parse(localStorage.getItem('nexo.notifications') ?? '[]') as { title: string }[]).filter((n) => n.title === 'Tea').length)).toBe(1);
+    await expect(tab.getByRole('img', { name: 'Unread notifications' })).toBeVisible();
+  }
+});
+
 test('the terminal keeps its history and can control the desktop', async ({ os, page }) => {
   const w = await terminal(os);
   await os.shell(w, 'echo remember me');

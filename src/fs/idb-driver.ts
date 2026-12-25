@@ -22,7 +22,11 @@ function open(name: string): Promise<IDBDatabase> {
       req.result.createObjectStore(CONTENTS);
       req.result.createObjectStore(META);
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Let a newer version of NexoOS in another tab upgrade the schema.
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new FsError('EIO', '', 'Storage is locked by another NexoOS tab'));
   });
@@ -31,13 +35,26 @@ function open(name: string): Promise<IDBDatabase> {
 export class IndexedDbDriver implements FsDriver {
   readonly kind = 'indexeddb';
   readonly persistent = true;
-  private constructor(private readonly db: IDBDatabase) {
-    // Let a newer version of NexoOS in another tab upgrade the schema.
-    db.onversionchange = () => db.close();
-  }
+  private reopening: Promise<void> | null = null;
+  private constructor(private db: IDBDatabase, private readonly name: string) {}
 
   static async open(name = 'nexo-os-fs'): Promise<IndexedDbDriver> {
-    return new IndexedDbDriver(await open(name));
+    return new IndexedDbDriver(await open(name), name);
+  }
+
+  /**
+   * Browsers close a connection when they see fit, as Safari does to a page that slept. Nothing has
+   * run yet when that is noticed, so connecting again and going on is safe.
+   */
+  private async begin(mode: IDBTransactionMode): Promise<IDBTransaction> {
+    try {
+      return this.db.transaction([NODES, CONTENTS, META], mode);
+    } catch (error) {
+      if ((error as DOMException).name !== 'InvalidStateError') throw error;
+      this.reopening ??= open(this.name).then((db) => { this.db = db; }).finally(() => { this.reopening = null; });
+      await this.reopening;
+      return this.db.transaction([NODES, CONTENTS, META], mode);
+    }
   }
 
   close(): void {
@@ -45,7 +62,7 @@ export class IndexedDbDriver implements FsDriver {
   }
 
   async transaction<T>(mode: 'readonly' | 'readwrite', run: (tx: FsTx) => Promise<T>): Promise<T> {
-    const idb = this.db.transaction([NODES, CONTENTS, META], mode);
+    const idb = await this.begin(mode);
     const nodes = idb.objectStore(NODES);
     const contents = idb.objectStore(CONTENTS);
     const meta = idb.objectStore(META);
@@ -78,6 +95,8 @@ export class IndexedDbDriver implements FsDriver {
       result = await run(tx);
     } catch (error) {
       try { idb.abort(); } catch { /* already finished */ }
+      // The connection itself is broken. Drop it, so that the next attempt makes a new one.
+      if ((error as DOMException | null)?.name === 'UnknownError') idb.db.close();
       throw error;
     }
     await done;

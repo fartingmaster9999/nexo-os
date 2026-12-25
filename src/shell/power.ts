@@ -14,8 +14,9 @@ export async function toggleFullscreen(): Promise<void> {
   keysLocked = await (keyboard?.lock?.(['MetaLeft', 'MetaRight', 'AltLeft', 'Tab']).then(() => true, () => false) ?? false);
 }
 
-/** Reload, once every window with unsaved work has had its say. */
-export async function restartSafely(): Promise<void> {
-  for (const id of useWm.getState().order) if (wmActions.isGuarded(id) && !(await wmActions.close(id))) return;
+/** Reload, once every window with unsaved work has had its say. Resolves false if one of them stays. */
+export async function restartSafely(): Promise<boolean> {
+  for (const id of useWm.getState().order) if (wmActions.isGuarded(id) && !(await wmActions.close(id))) return false;
   location.reload();
+  return true;
 }

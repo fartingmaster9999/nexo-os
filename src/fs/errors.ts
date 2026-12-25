@@ -35,6 +35,7 @@ export function toFsError(error: unknown, path = ''): FsError {
   if (error instanceof FsError) return error;
   const name = (error as { name?: string } | null)?.name;
   if (name === 'QuotaExceededError') return new FsError('ENOSPC', path, 'The browser has no storage left for NexoOS');
+  if (name === 'VersionError') return new FsError('EIO', path, 'NexoOS was updated in another tab. Reload this page to go on');
   if (name === 'ConstraintError') return new FsError('EEXIST', path);
   return new FsError('EIO', path, error instanceof Error ? error.message : undefined);
 }

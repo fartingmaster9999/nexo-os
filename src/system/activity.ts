@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { storage } from './settings';
+import { sharedValue } from './tabs';
 
 /** Who asked for an action. */
 export type Source = 'search' | 'assistant' | 'routine' | 'terminal' | 'desktop';
@@ -22,9 +23,6 @@ export function parseActivity(raw: string | null): Activity[] {
 /** Every action taken, newest first, so that anything done on the user's behalf can be looked up. */
 export const useActivity = create<{ log: Activity[] }>(() => ({ log: parseActivity(storage.get(KEY)) }));
 
-const save = (log: Activity[]) => {
-  useActivity.setState({ log });
-  storage.set(KEY, JSON.stringify(log));
-};
-export const logActivity = (entry: Omit<Activity, 'at'>): void => save([{ at: Date.now(), ...entry }, ...useActivity.getState().log].slice(0, LIMIT));
-export const clearActivity = (): void => save([]);
+const update = sharedValue(KEY, { parse: parseActivity, read: () => useActivity.getState().log, adopt: (log) => useActivity.setState({ log }) });
+export const logActivity = (entry: Omit<Activity, 'at'>): void => update((log) => [{ at: Date.now(), ...entry }, ...log].slice(0, LIMIT));
+export const clearActivity = (): void => update(() => []);

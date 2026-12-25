@@ -170,15 +170,27 @@ export const setArgs = (s: WmState, id: string, args: AppArgs): WmState => patch
 export const toggleOnTop = (s: WmState, id: string): WmState => patch(s, id, { onTop: !s.windows[id]?.onTop });
 
 export function switchWorkspace(s: WmState, workspace: number): WmState {
+  if (!Number.isInteger(workspace)) return s;
   const target = Math.max(0, Math.min(workspace, s.workspaceCount - 1));
   return target === s.workspace ? s : balance(refocus({ ...s, workspace: target }));
 }
 
 /** Send a window to another workspace, optionally going along with it. */
 export function sendToWorkspace(s: WmState, id: string, workspace: number, follow = false): WmState {
-  if (workspace < 0 || workspace >= MAX_WORKSPACES || !s.windows[id]) return s;
+  if (!Number.isInteger(workspace) || workspace < 0 || workspace >= MAX_WORKSPACES || !s.windows[id]) return s;
   const moved = balance(patch(s, id, { workspace }));
   return follow ? focusWindow(moved, id) : balance(refocus(moved));
+}
+
+/** The parts of a window that arranging changes. */
+export type Placing = Pick<WindowState, 'rect' | 'snap' | 'minimized' | 'workspace'>;
+export const placing = ({ rect, snap, minimized, workspace }: WindowState): Placing => ({ rect, snap, minimized, workspace });
+
+/** Put some windows, and the lines between tiles on some workspaces, back as they were. */
+export function putBack(s: WmState, places: Record<string, Placing>, splits: Record<number, Split | undefined>): WmState {
+  const next = Object.entries(places).reduce((all, [id, place]) => patch(all, id, place), s);
+  const lines = Object.entries({ ...s.splits, ...splits }).filter((e): e is [string, Split] => e[1] !== undefined);
+  return balance(refocus(evenOut({ ...next, splits: Object.fromEntries(lines) })));
 }
 
 /** Viewport or dock changed: re-fit floating windows so none is stranded off-screen. */

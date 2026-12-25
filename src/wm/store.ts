@@ -37,6 +37,7 @@ export const wmActions = {
     hidden = showing.map((w) => w.id);
     return next;
   }),
+  putBack: (places: Record<string, core.Placing>, splits: Record<number, Split | undefined>) => run((s) => core.putBack(s, places, splits)),
   toggleOnTop: (id: string) => run((s) => core.toggleOnTop(s, id)),
   setArea: (area: Rect, compact: boolean) => run((s) => core.setArea(s, area, compact)),
   switchWorkspace: (n: number) => run((s) => core.switchWorkspace(s, n)),

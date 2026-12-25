@@ -1,5 +1,6 @@
 import type { AppArgs, WindowState } from '@/wm/core';
-import type { Split } from '@/wm/geometry';
+import { MAX_WORKSPACES } from '@/wm/core';
+import { isSnapZone, type Split } from '@/wm/geometry';
 import { useWm, wmActions } from '@/wm/store';
 import { launch } from './launch';
 import { storage, useSettings } from './settings';
@@ -9,13 +10,15 @@ export type SavedWindow = Pick<WindowState, 'appId' | 'args' | 'rect' | 'snap' |
 
 export function isSaved(value: unknown): value is SavedWindow {
   const w = value as Partial<SavedWindow> | null;
-  return typeof w?.appId === 'string' && typeof w.workspace === 'number' && !!w.rect
-    && [w.rect.x, w.rect.y, w.rect.width, w.rect.height].every(Number.isFinite);
+  return typeof w?.appId === 'string' && Number.isInteger(w.workspace) && w.workspace! >= 0 && w.workspace! < MAX_WORKSPACES
+    && !!w.rect && [w.rect.x, w.rect.y, w.rect.width, w.rect.height].every(Number.isFinite) && w.rect.width > 0 && w.rect.height > 0
+    && (w.snap == null || isSnapZone(w.snap)) && [w.minimized, w.onTop].every((v) => v === undefined || typeof v === 'boolean')
+    && (w.args == null || (typeof w.args === 'object' && Object.values(w.args).every((v) => ['string', 'number', 'boolean'].includes(typeof v))));
 }
 
 export const toSaved = ({ appId, args, rect, snap, minimized, workspace, onTop }: WindowState): SavedWindow => ({ appId, args, rect, snap, minimized, workspace, onTop });
 
-/** Reopen last session's windows. Returns how many came back. */
+/** Reopen last session's windows. The session belongs to no tab in particular: the last one to change its windows decides it. Returns how many came back. */
 export function restoreSession(): number {
   if (!useSettings.getState().restoreSession) return 0;
   try {

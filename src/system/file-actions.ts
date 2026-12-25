@@ -3,6 +3,7 @@ import { basename, dirname, isInside, join } from '@/fs/path';
 import { ask } from '@/ui/dialog';
 import { create as createStore } from 'zustand';
 import type { FsEntry } from '@/fs/types';
+import { MAX_FILE_SIZE } from '@/fs/vfs';
 import { vfs } from './filesystem';
 import { flash, notify } from './notifications';
 import { moveStep, record, redo, restoreStep, together, trashStep, undo, type Step } from './undo';
@@ -32,21 +33,30 @@ const undoable = (label: string, steps: Step[], say?: string): void => {
   if (say) flash(say, { label: 'Undo', run: () => void reverseFiles('undo') });
 };
 
+/** What to do about an item that failed. The rest go on, unless this throws. */
+type OnFailure = (title: string, error: unknown) => void;
+const tell: OnFailure = (title, error) => report(title)(error);
+export const stop: OnFailure = (_title, error) => { throw error; };
+
 /** Resolves to where the items are now. */
-export async function transfer(paths: string[], dir: string, mode: 'copy' | 'move'): Promise<string[]> {
+export async function transfer(paths: string[], dir: string, mode: 'copy' | 'move', failed = tell): Promise<string[]> {
   const steps: Step[] = [];
   const done: string[] = [];
   for (const path of paths) {
     if (mode === 'move' && dirname(path) === dir) continue;
     try {
       if (path === dir || isInside(dir, path)) throw new FsError('EINVAL', basename(path), 'A folder cannot go inside itself');
+      let { id } = await vfs().stat(path);
       const target = join(dir, await vfs().freeName(dir, basename(path)));
-      await (mode === 'copy' ? vfs().copy(path, target) : vfs().move(path, target));
-      const { id } = await vfs().stat(target);
+      if (mode === 'move') await vfs().move(path, target, { id });
+      else {
+        await vfs().copy(path, target);
+        ({ id } = await vfs().stat(target));
+      }
       steps.push(mode === 'copy' ? trashStep(id, target) : moveStep(id, target, path));
       done.push(target);
     } catch (error) {
-      report(`Could not ${mode} “${basename(path)}”`)(error);
+      failed(`Could not ${mode} “${basename(path)}”`, error);
     }
   }
   undoable(`${mode === 'copy' ? 'Copy' : 'Move'} ${items(done)}`, steps);
@@ -59,16 +69,16 @@ export async function paste(dir: string): Promise<void> {
   if (mode === 'cut') useClipboard.setState({ paths: [] });
 }
 
-export async function moveToTrash(paths: string[]): Promise<void> {
+export async function moveToTrash(paths: string[], failed = tell): Promise<void> {
   const steps: Step[] = [];
   const done: string[] = [];
   for (const path of paths) {
     try {
       const { id } = await vfs().stat(path);
-      steps.push(restoreStep(id, await vfs().trash(path)));
+      steps.push(restoreStep(id, await vfs().trash(path, id)));
       done.push(path);
     } catch (error) {
-      report(`Could not move “${basename(path)}” to the trash`)(error);
+      failed(`Could not move “${basename(path)}” to the trash`, error);
     }
   }
   undoable(`Move ${items(done)} to the trash`, steps, `Moved ${items(done)} to the trash`);
@@ -79,7 +89,7 @@ export async function restoreFromTrash(entries: Pick<FsEntry, 'path' | 'name' | 
   const done: string[] = [];
   for (const { path, name, id } of entries) {
     try {
-      const to = await vfs().restore(path);
+      const to = await vfs().restore(path, id);
       steps.push(trashStep(id, to));
       done.push(to);
     } catch (error) {
@@ -94,7 +104,7 @@ export async function rename(path: string, name: string): Promise<string> {
   if (name.includes('/')) throw new FsError('EINVAL', name, 'Names cannot contain “/”.');
   const to = join(dirname(path), name);
   const { id } = await vfs().stat(path);
-  await vfs().move(path, to);
+  await vfs().move(path, to, { id });
   if (to !== path) undoable(`Rename “${basename(path)}”`, [moveStep(id, to, path)]);
   return to;
 }
@@ -142,6 +152,8 @@ export async function importFiles(files: Iterable<File>, dir: string): Promise<v
   const done: string[] = [];
   for (const file of files) {
     try {
+      // Before reading it: a very large file would not fit in memory.
+      if (file.size > MAX_FILE_SIZE) throw new FsError('EFBIG', '', 'Files are limited to 64 MB');
       const bytes = new Uint8Array(await file.arrayBuffer());
       const path = join(dir, await vfs().freeName(dir, file.name));
       await vfs().writeBytes(path, bytes, { exclusive: true });

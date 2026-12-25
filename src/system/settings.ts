@@ -99,12 +99,16 @@ export function startSettings(): () => void {
   };
   apply();
   osMotion.addEventListener('change', apply);
+  // Only what changed here is written. Answering another tab would never end if it runs a different version.
+  let adopting = false;
   const unsubscribe = useSettings.subscribe((s) => {
     apply();
-    storage.set(KEY, JSON.stringify(s));
+    if (!adopting) storage.set(KEY, JSON.stringify(s));
   });
   const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY && e.newValue) useSettings.setState(parseSettings(e.newValue));
+    if (e.key !== KEY || !e.newValue) return;
+    adopting = true;
+    try { useSettings.setState(parseSettings(e.newValue)); } finally { adopting = false; }
   };
   addEventListener('storage', onStorage);
   return () => {

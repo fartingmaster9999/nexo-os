@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { storage } from './settings';
+import { sharedValue } from './tabs';
 
 /** An action by name, as in src/shell/actions.ts. Unlike a function, it can be saved and run later. */
 export type ActionRef = [id: string, args?: Record<string, string | number | boolean>];
@@ -28,11 +29,14 @@ const LIMIT = 40;
 export function parseNotifications(raw: string | null): Notification[] {
   try {
     const list = JSON.parse(raw ?? '[]') as Partial<Notification>[];
+    const ids = new Set<number>();
     return list.filter((n) => typeof n?.title === 'string' && Number.isFinite(n.at)).slice(0, LIMIT).map((n, i) => {
       const ref = n.action?.do;
       const usable = typeof n.action?.label === 'string' && Array.isArray(ref) && typeof ref[0] === 'string';
+      const id = Number.isSafeInteger(n.id) && !ids.has(n.id!) ? n.id! : -1 - i;
+      ids.add(id);
       return {
-        id: -1 - i, title: n.title!, at: n.at!, tone: n.tone === 'error' ? 'error' : 'info',
+        id, title: n.title!, at: n.at!, tone: n.tone === 'error' ? 'error' : 'info',
         ...(typeof n.body === 'string' && { body: n.body }), ...(typeof n.appId === 'string' && { appId: n.appId }),
         ...(usable && { action: { label: n.action!.label, do: ref } }),
       } as Notification;
@@ -43,25 +47,32 @@ export function parseNotifications(raw: string | null): Notification[] {
 }
 
 export const useNotifications = create<State>(() => ({ items: parseNotifications(storage.get(KEY)), toasts: [], unread: false }));
-useNotifications.subscribe((s, before) => {
-  if (s.items !== before.items) storage.set(KEY, JSON.stringify(s.items.map((n) => (n.action && !n.action.do ? { ...n, action: undefined } : n))));
+const update = sharedValue<Notification[]>(KEY, {
+  parse: parseNotifications,
+  read: () => useNotifications.getState().items,
+  adopt: (list) => useNotifications.setState((s) => {
+    // What this tab made itself is kept as it is: its button may be a function, which cannot be saved.
+    const mine = new Map(s.items.map((n) => [n.id, n]));
+    const items = list.map((n) => mine.get(n.id) ?? n);
+    return { items, unread: items.length > 0 && (s.unread || items.some((n) => !mine.has(n.id))), toasts: s.toasts.filter((id) => items.some((n) => n.id === id)) };
+  }),
+  text: (list) => JSON.stringify(list.map((n) => (n.action && !n.action.do ? { ...n, action: undefined } : n))),
 });
-let nextId = 1;
+let lastId = 0;
+/** Unique among all tabs, and rising. */
+const newId = () => (lastId = Math.max(lastId + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)));
 
 export function notify(input: Omit<Notification, 'id' | 'at' | 'tone'> & { tone?: Notification['tone'] }): void {
-  const item: Notification = { tone: 'info', ...input, id: nextId++, at: Date.now() };
-  useNotifications.setState((s) => ({
-    items: [item, ...s.items].slice(0, LIMIT),
-    toasts: [...s.toasts, item.id].slice(-3),
-    unread: true,
-  }));
+  const item: Notification = { tone: 'info', ...input, id: newId(), at: Date.now() };
+  update((items) => [item, ...items].slice(0, LIMIT));
+  useNotifications.setState((s) => ({ toasts: [...s.toasts, item.id].slice(-3) }));
 }
 
 export const hideToast = (id: number): void =>
   useNotifications.setState((s) => ({ toasts: s.toasts.filter((t) => t !== id) }));
 export const dismiss = (ids: number[]): void =>
-  useNotifications.setState((s) => ({ items: s.items.filter((n) => !ids.includes(n.id)), toasts: s.toasts.filter((t) => !ids.includes(t)) }));
-export const clearNotifications = (): void => useNotifications.setState({ items: [], toasts: [], unread: false });
+  update((items) => items.filter((n) => !ids.includes(n.id)));
+export const clearNotifications = (): void => update(() => []);
 export const markRead = (): void => useNotifications.setState({ unread: false, toasts: [] });
 
 // ── Flashes ──────────────────────────────────────────────────────────────────
@@ -70,4 +81,4 @@ interface Flash { id: number; text: string; action?: { label: string; run: () =>
 export const useFlash = create<{ flash: Flash | null }>(() => ({ flash: null }));
 
 /** Confirm what the user has just done, briefly, at the bottom of the screen. Not kept anywhere. */
-export const flash = (text: string, action?: Flash['action']): void => useFlash.setState({ flash: { id: nextId++, text, action } });
+export const flash = (text: string, action?: Flash['action']): void => useFlash.setState({ flash: { id: newId(), text, action } });

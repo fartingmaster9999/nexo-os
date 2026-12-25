@@ -8,7 +8,7 @@ export type Values = Record<string, Value | undefined>;
 interface Common { about: string; optional?: boolean }
 export type Param = Common & (
   | { type: 'text'; max?: number }
-  | { type: 'number'; min: number; max: number }
+  | { type: 'number'; min: number; max: number; whole?: boolean }
   | { type: 'boolean' }
   /** An absolute path on the virtual disk. */
   | { type: 'path' }
