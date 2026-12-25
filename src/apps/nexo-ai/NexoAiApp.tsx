@@ -271,7 +271,7 @@ function Activity() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2">
         <Button icon={Undo2} disabled={!last} onClick={() => void performAloud('undo', {}, 'desktop')}>Undo</Button>
-        <span className="min-w-0 flex-1 truncate text-dim">{last ?? 'Nothing to undo'}</span>
+        <span className="min-w-0 flex-1 truncate text-dim">{last ?? 'Nothing to undo since this page was opened'}</span>
         <Button tone="ghost" onClick={clearActivity}>Clear list</Button>
       </div>
       <ul className="min-h-0 flex-1 overflow-auto px-4 py-2" tabIndex={0} aria-label="Activity" data-quiet-focus>

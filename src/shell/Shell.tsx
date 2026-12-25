@@ -5,7 +5,7 @@ import { startSessionSaver } from '@/system/session';
 import { startTimers } from '@/system/timers';
 import { IconDefs } from '@/ui/app-icons';
 import { DialogLayer, SHELL_SCOPE } from '@/ui/dialog';
-import { MenuLayer } from '@/ui/menu';
+import { MenuLayer, startTouchMenus } from '@/ui/menu';
 import { wmActions } from '@/wm/store';
 import { DesktopSurface, Wallpaper } from './Desktop';
 import { Dock } from './Dock';
@@ -31,9 +31,19 @@ export function workArea(width: number, height: number, dock: { position: 'left'
   return { compact, area: { x: left, y: PANEL, width: width - left, height: height - PANEL - bottom } };
 }
 
+/**
+ * The height there is to use. An iPhone or iPad lays its keyboard over the page without a word to
+ * it, except here. Zooming in makes the same number smaller, and is not a keyboard.
+ */
+export function usableHeight(whole = innerHeight, seen = globalThis.visualViewport): number {
+  return seen && Math.abs(seen.scale - 1) < 0.01 && seen.height < whole - 120 ? Math.round(seen.height) : whole;
+}
+
 export function syncArea(): void {
   const s = useSettings.getState();
-  const { area, compact } = workArea(innerWidth, innerHeight, { position: s.dockPosition, icon: s.dockIconSize, autohide: s.dockAutohide });
+  const height = usableHeight();
+  if (height < innerHeight) scrollTo(0, 0); // the page was pushed up to show the field, which now has room
+  const { area, compact } = workArea(innerWidth, height, { position: s.dockPosition, icon: s.dockIconSize, autohide: s.dockAutohide });
   wmActions.setArea(area, compact);
   document.documentElement.style.setProperty('--dock-b', `${Math.max(0, innerHeight - area.y - area.height)}px`);
 }
@@ -43,8 +53,9 @@ export function Shell() {
   // Before the desktop is drawn, so the first key press already counts.
   useLayoutEffect(startShortcuts, []);
   useEffect(() => {
-    const stops = [startSettings(), startSessionSaver(), startTimers(), useSettings.subscribe(syncArea)];
+    const stops = [startSettings(), startSessionSaver(), startTimers(), startTouchMenus(), useSettings.subscribe(syncArea)];
     addEventListener('resize', syncArea);
+    visualViewport?.addEventListener('resize', syncArea);
     const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards() && !isRestarting()) e.preventDefault(); };
     addEventListener('beforeunload', warn);
     // Files dropped anywhere unexpected would otherwise navigate the whole page away.
@@ -54,6 +65,7 @@ export function Shell() {
     return () => {
       stops.forEach((stop) => stop());
       removeEventListener('resize', syncArea);
+      visualViewport?.removeEventListener('resize', syncArea);
       removeEventListener('beforeunload', warn);
       removeEventListener('dragover', swallow);
       removeEventListener('drop', swallow);

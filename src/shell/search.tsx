@@ -8,7 +8,7 @@ import type { TextMatch } from '@/fs/vfs';
 import { usePart } from '@/lib/parts';
 import { vfs } from '@/system/filesystem';
 import { launch, openPath } from '@/system/launch';
-import { flash } from '@/system/notifications';
+import { copyText, flash } from '@/system/notifications';
 import { FileIcon } from '@/ui/FileIcon';
 import { useWm, wmActions } from '@/wm/store';
 import { performAloud } from './perform';
@@ -84,7 +84,7 @@ export function useSearch(query: string): { results: Result[]; searching: boolea
     const named = found.files.filter((f) => f.name.toLowerCase().includes(q));
     const paths = new Set(named.map((f) => f.path));
     const first: Result[] = [
-      ...(answer === null ? [] : [{ key: 'sum', group: 'Answer', title: answer, detail: 'Press Enter to copy', icon: <Calculator size={22} className="text-accent-text" />, run: () => { shell.closeOverview(); void navigator.clipboard.writeText(answer).then(() => flash(`Copied ${answer}`), () => undefined); } }]),
+      ...(answer === null ? [] : [{ key: 'sum', group: 'Answer', title: answer, detail: 'Press Enter to copy', icon: <Calculator size={22} className="text-accent-text" />, run: () => { shell.closeOverview(); void copyText(answer).then((ok) => { if (ok) flash(`Copied ${answer}`); }); } }]),
       ...searchApps(q).map((app): Result => ({ key: app.id, group: 'Apps', title: app.name, detail: app.description, icon: <app.icon size={32} />, run: () => void launch(app.id) })),
       ...order.map((id) => windows[id]!).filter((w) => !w.closing && rank(q, w.title, getApp(w.appId)?.name)).slice(-4).reverse().map((w): Result => {
         const Icon = getApp(w.appId)?.icon ?? AppWindow;

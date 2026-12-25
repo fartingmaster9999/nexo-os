@@ -13,6 +13,7 @@ import { part } from '@/lib/parts';
 import { storage, useSettings } from '@/system/settings';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { ACCENTS } from '@/theme/accents';
+import { copyText } from '@/system/notifications';
 import { IconButton } from '@/ui/controls';
 import { menuButton, openMenu } from '@/ui/menu';
 import { ansi } from './commands';
@@ -85,7 +86,7 @@ export default function TerminalApp({ args }: AppProps) {
     terminal.attachCustomKeyEventHandler((e) => {
       // Ctrl+C copies when there is a selection, and interrupts otherwise.
       if (e.type === 'keydown' && e.ctrlKey && e.key.toLowerCase() === 'c' && (e.shiftKey || terminal.hasSelection())) {
-        void navigator.clipboard.writeText(terminal.getSelection());
+        void copyText(terminal.getSelection());
         terminal.clearSelection();
         e.preventDefault();
         return false;
@@ -118,7 +119,7 @@ export default function TerminalApp({ args }: AppProps) {
   useEffect(() => { if (term.current) term.current.options.theme = { ...THEME, cursor: accent }; }, [accent]);
   useEffect(() => { if (term.current) term.current.options.fontSize = 13 * scale; }, [scale]);
 
-  const copy = () => void navigator.clipboard.writeText(term.current?.getSelection() ?? '');
+  const copy = () => void copyText(term.current?.getSelection() ?? '');
   const pasteText = () => navigator.clipboard.readText().then((t) => { term.current?.paste(t); term.current?.focus(); }, () => undefined);
   const menu = () => [
     { label: 'Copy', hint: 'Ctrl+Shift+C', disabled: !term.current?.hasSelection(), run: copy },

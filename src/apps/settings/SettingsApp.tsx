@@ -157,6 +157,9 @@ function KeyboardPane() {
 }
 const Keys = ({ combo }: { combo: string }) => <span className="flex gap-1">{combo.split('+').map((k) => <kbd key={k} className="min-w-6 rounded border border-line-strong bg-raised px-1.5 py-0.5 text-center text-xs">{k}</kbd>)}</span>;
 
+/** No backup made here is larger. Reading one that is would fail without saying why. */
+const MAX_BACKUP_FILE = 520_000_000;
+
 function StoragePane() {
   const win = useWindow();
   const [usage, setUsage] = useState<{ used: number; capacity: number } | null>(null);
@@ -174,7 +177,7 @@ function StoragePane() {
     return vfs().watch(load);
   }, []);
   const protect = async () => {
-    const granted = await navigator.storage.persist().catch(() => false);
+    const granted = await navigator.storage?.persist?.().catch(() => false) ?? false;
     setPersisted(granted);
     setNote(granted ? '' : 'Your browser declined. It usually agrees once you use NexoOS often, bookmark it or install it.');
   };
@@ -184,6 +187,7 @@ function StoragePane() {
   const restore = async (file: File | undefined) => {
     if (!file) return;
     try {
+      if (file.size > MAX_BACKUP_FILE) throw new Error('This file is too large to be a NexoOS backup.');
       const { added, renamed } = await (await loadPart('backup')).importHome(vfs(), await file.text());
       notify({ title: 'Backup restored', body: `${added} files added${renamed ? `, ${renamed} under a new name because a different version was already here` : ''}.`, appId: 'settings' });
     } catch (e) { notify({ title: 'Could not restore', body: errorText(e), tone: 'error', appId: 'settings' }); }
@@ -203,7 +207,7 @@ function StoragePane() {
         <Row label="Protect files from cleanup" note={note || (persisted ? 'Your browser has agreed not to clear NexoOS when space runs low' : 'Browsers may clear a site’s data when the disk is nearly full')}>{persisted ? <span className="flex items-center gap-1.5 text-ok"><Check size={15} />Protected</span> : <Button onClick={() => void protect()} disabled={!navigator.storage?.persist}>Protect</Button>}</Row>
         <ToggleRow name="fileHistory" label="Keep earlier versions of files" note={`Up to ${MAX_VERSIONS} for each file. Right-click a file to see them`} />
         <Row label="Earlier versions" note={history ? `They take up ${formatBytes(history)}` : 'None are kept at the moment'}><Button disabled={!history} onClick={() => void forget()}>Clear…</Button></Row>
-        <Row label="Back up" note="Save your home folder to your computer as one file"><Button onClick={() => void backup()}>Export backup</Button></Row>
+        <Row label="Back up" note="Save everything in your home folder as one file. Earlier versions, settings and routines are not in it"><Button onClick={() => void backup()}>Export backup</Button></Row>
         <Row label="Restore" note="Adds files from a backup. Nothing already here is overwritten"><Button onClick={() => picker.current?.click()}>Choose file</Button></Row>
         <Row label="Erase everything" note="Delete all files and settings on this device"><Button tone="danger" onClick={() => void erase()}>Erase…</Button></Row>
       </Rows>

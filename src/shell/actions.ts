@@ -20,7 +20,7 @@ import { SHELL_SCOPE, ask } from '@/ui/dialog';
 import { MAX_WORKSPACES, placing, windowsOn, type Placing } from '@/wm/core';
 import type { SnapZone, Split } from '@/wm/geometry';
 import { recentlyClosed, useWm, wmActions } from '@/wm/store';
-import { restartSafely, toggleFullscreen } from './power';
+import { canFullscreen, restartSafely, toggleFullscreen } from './power';
 import { shell } from './state';
 
 // ── What values look like ────────────────────────────────────────────────────
@@ -398,7 +398,7 @@ export const ACTIONS: readonly Action[] = [
     offers: () => [{ title: `Redo: ${useUndo.getState().future.at(-1)?.label}`, args: {} }],
     run: async () => { const label = await redo(); if (!label) throw new Error('There is nothing to redo'); return { text: `Did again: ${label}` }; },
   },
-  { id: 'system.fullscreen', title: 'Toggle full screen', icon: Expand, risk: 'view', keywords: 'browser', run: () => toggleFullscreen() },
+  { id: 'system.fullscreen', title: 'Toggle full screen', icon: Expand, risk: 'view', keywords: 'browser', available: canFullscreen, run: () => toggleFullscreen() },
   { id: 'system.suspend', title: 'Suspend', icon: Moon, risk: 'view', keywords: 'sleep rest screen', run: () => shell.set({ suspended: true, overview: 'closed' }) },
   { id: 'system.restart', title: 'Restart NexoOS', icon: RotateCw, risk: 'view', keywords: 'reload refresh', run: async () => { if (!await restartSafely()) throw new Declined('NexoOS is still running'); } },
   { id: 'system.guide', title: 'Set up and learn NexoOS', icon: FileText, risk: 'view', keywords: 'help tour tips shortcuts onboarding', run: () => { launch('guide'); } },

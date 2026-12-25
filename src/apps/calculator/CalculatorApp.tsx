@@ -1,4 +1,5 @@
 import { Delete } from 'lucide-react';
+import { copyText } from '@/system/notifications';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useWindow } from '@/system/window-api';
 import { cx } from '@/ui/cx';
@@ -53,7 +54,7 @@ export default function CalculatorApp() {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) {
-      if (e.key === 'c' && expression) void navigator.clipboard.writeText(expression.replace('−', '-'));
+      if (e.key === 'c' && expression) void copyText(expression.replace('−', '-'));
       return;
     }
     if (e.key === 'Enter' && (e.target as Element).closest('[data-tape]')) return;

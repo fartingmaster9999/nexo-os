@@ -120,7 +120,7 @@ function Safety() {
   const [note, setNote] = useState('');
   useEffect(() => { void navigator.storage?.persisted?.().then(setSafe, () => undefined); }, []);
   const protect = async () => {
-    const granted = await navigator.storage.persist().catch(() => false);
+    const granted = await navigator.storage?.persist?.().catch(() => false) ?? false;
     setSafe(granted);
     setNote(granted ? '' : 'Your browser declined for now. It usually agrees once you use NexoOS often, bookmark it or install it.');
   };
@@ -131,7 +131,7 @@ function Safety() {
   return (
     <div className="divide-y divide-line border-y border-line">
       {item('Ask the browser to keep them', note || 'Browsers may clear a site’s data when the disk is nearly full. This asks yours not to.', safe ? <span className="flex items-center gap-1.5 text-ok"><ShieldCheck size={17} />Protected</span> : <Button disabled={!navigator.storage?.persist} onClick={() => void protect()}>Protect files</Button>)}
-      {item('Save a copy now and then', 'A backup is one file on your computer. Settings can bring it back, here or on another device.', <Button onClick={() => void backup()}>Export backup</Button>)}
+      {item('Save a copy now and then', 'A backup is one file with everything in your home folder. Settings can bring it back, here or on another device.', <Button onClick={() => void backup()}>Export backup</Button>)}
       {item('Keep earlier versions', 'When you save over a file, what it held before stays in its version history. Right-click the file to see it.', <Toggle label="Keep earlier versions" checked={history} onChange={(fileHistory) => updateSettings({ fileHistory })} />)}
     </div>
   );

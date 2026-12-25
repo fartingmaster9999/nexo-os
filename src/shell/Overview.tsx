@@ -191,7 +191,7 @@ function WindowTargets() {
               <Icon size={16} /><span className="truncate">{w.title}</span>
             </span>
             <button type="button" aria-label={`Close ${w.title}`} onClick={async () => { if (wmActions.isGuarded(id)) shell.closeOverview(); await wmActions.close(id); }}
-              className="absolute -top-2.5 -right-2.5 grid size-7 place-items-center rounded-full bg-overlay opacity-0 shadow-lg ring-1 ring-line-strong transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger-fill pointer-coarse:opacity-100">
+              className="absolute -top-2.5 -right-2.5 grid size-7 place-items-center rounded-full bg-overlay opacity-0 shadow-lg ring-1 ring-line-strong transition-opacity [@media(hover:none)]:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger-fill pointer-coarse:opacity-100">
               <X size={14} />
             </button>
           </li>

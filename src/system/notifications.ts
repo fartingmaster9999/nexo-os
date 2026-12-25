@@ -82,3 +82,14 @@ export const useFlash = create<{ flash: Flash | null }>(() => ({ flash: null }))
 
 /** Confirm what the user has just done, briefly, at the bottom of the screen. Not kept anywhere. */
 export const flash = (text: string, action?: Flash['action']): void => useFlash.setState({ flash: { id: newId(), text, action } });
+
+/** Copy to the real clipboard, which browsers may refuse. Resolves to whether it worked. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    notify({ title: 'Nothing was copied', body: 'Your browser did not allow NexoOS to use the clipboard.', tone: 'error' });
+    return false;
+  }
+}

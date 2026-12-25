@@ -2,9 +2,10 @@ import { BellOff, ChevronLeft, ChevronRight, Clock, Expand, Eye, HardDrive, Moon
 import { useEffect, useState, type ComponentType } from 'react';
 import { getApp } from '@/apps/registry';
 import { formatBytes, formatModified } from '@/lib/format';
+import { errorText } from '@/fs/errors';
 import { vfs } from '@/system/filesystem';
 import { launch } from '@/system/launch';
-import { clearNotifications, dismiss, markRead, useNotifications, type Notification } from '@/system/notifications';
+import { clearNotifications, dismiss, markRead, notify, useNotifications, type Notification } from '@/system/notifications';
 import { cancelTimer, useTimers } from '@/system/timers';
 import { ACCENTS, type AccentId } from '@/theme/accents';
 import { updateSettings, useSettings } from '@/system/settings';
@@ -14,7 +15,7 @@ import { Button, IconButton } from '@/ui/controls';
 import { cx } from '@/ui/cx';
 import { performAloud } from './perform';
 import { runAction } from './Overlays';
-import { restartSafely, toggleFullscreen } from './power';
+import { canFullscreen, restartSafely, toggleFullscreen } from './power';
 import { shell } from './state';
 import { BatteryGlyph, Remaining } from './TopPanel';
 
@@ -163,7 +164,7 @@ export function QuickSettings() {
         <IconButton label="Restart NexoOS" icon={RotateCw} onClick={() => { close(); void restartSafely(); }} />
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <Tile icon={fullscreen ? Shrink : Expand} label="Full screen" detail={state(fullscreen)} on={fullscreen} onClick={() => void toggleFullscreen()} />
+        {canFullscreen() && <Tile icon={fullscreen ? Shrink : Expand} label="Full screen" detail={state(fullscreen)} on={fullscreen} onClick={() => void toggleFullscreen().catch((e: unknown) => notify({ title: 'Full screen did not open', body: errorText(e), tone: 'error' }))} />}
         <Tile icon={BellOff} label="Do not disturb" detail={state(s.doNotDisturb)} on={s.doNotDisturb} onClick={() => updateSettings({ doNotDisturb: !s.doNotDisturb })} />
         <Tile icon={SunMoon} label="Night light" detail={state(s.nightLight)} on={s.nightLight} onClick={() => updateSettings({ nightLight: !s.nightLight })} />
         <Tile icon={PanelLeft} label="Auto-hide dock" detail={state(s.dockAutohide)} on={s.dockAutohide} onClick={() => updateSettings({ dockAutohide: !s.dockAutohide })} />

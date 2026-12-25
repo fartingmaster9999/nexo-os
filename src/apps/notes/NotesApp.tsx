@@ -1,4 +1,4 @@
-import { ChevronLeft, History, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, CircleAlert, History, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
@@ -98,6 +98,7 @@ function NoteEditor({ entry }: { entry: FsEntry }) {
   const { focused } = useWindow();
   const [text, setText] = useState<string | null>(null);
   const [status, setStatus] = useState<'saved' | 'pending' | string>('saved');
+  const [failed, setFailed] = useState('');
   const disk = useRef('');
   const latest = useRef<{ text: string | null; path: string }>({ text: null, path: entry.path });
   latest.current = { text, path: entry.path };
@@ -125,7 +126,8 @@ function NoteEditor({ entry }: { entry: FsEntry }) {
       if (stale || (latest.current.text !== null && latest.current.text !== disk.current)) return;
       disk.current = content;
       setText(content);
-    }, () => undefined);
+      setFailed('');
+    }, (e: unknown) => { if (!stale) setFailed(errorText(e)); });
     return () => { stale = true; };
   }, [entry.path, entry.rev]);
 
@@ -136,10 +138,15 @@ function NoteEditor({ entry }: { entry: FsEntry }) {
     return () => clearTimeout(timer);
   }, [text, flush]);
   // Switching notes or closing the window must not drop the last half second of typing.
-  useEffect(() => () => void flush(), [flush]);
+  useEffect(() => {
+    // Phones close a page in the background without asking it.
+    const leave = () => { if (document.hidden) void flush(); };
+    document.addEventListener('visibilitychange', leave);
+    return () => { document.removeEventListener('visibilitychange', leave); void flush(); };
+  }, [flush]);
   useCloseGuard(status !== 'saved', flush);
 
-  if (text === null) return <div className="flex-1" />;
+  if (text === null) return <div className="flex-1">{failed && <EmptyState icon={CircleAlert} title="This note could not be read"><p>{failed}</p></EmptyState>}</div>;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <textarea autoFocus={focused} value={text} onChange={(e) => setText(e.target.value)} aria-label="Note text" placeholder="The first line becomes the title" data-quiet-focus

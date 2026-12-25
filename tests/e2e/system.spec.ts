@@ -235,6 +235,35 @@ test('phone: windows fill the screen and touch opens things', async ({ browser }
   await context.close();
 });
 
+test('phone: holding a finger still opens the menu, where the browser does not say so itself', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('http://127.0.0.1:4273/');
+  const icon = page.getByRole('group', { name: 'Desktop' }).getByRole('button', { name: 'Welcome.md' });
+  const touch = (type: string, dx = 0) => icon.evaluate((el, [type, dx]) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, clientX: x + width / 2 + (dx as number), clientY: y + height / 2 };
+    el.dispatchEvent(type === 'click' ? new MouseEvent('click', { ...at, detail: 1 }) : new PointerEvent(type as string, { ...at, pointerId: 7, isPrimary: true, pointerType: 'touch' }));
+  }, [type, dx] as const);
+  const menu = page.getByRole('menu');
+  // A finger that moves is dragging or scrolling.
+  await touch('pointerdown');
+  await touch('pointermove', 30);
+  await page.waitForTimeout(900);
+  await expect(menu).toHaveCount(0);
+  await touch('pointercancel');
+  await touch('pointerdown');
+  await expect(menu.getByRole('menuitem', { name: 'Open', exact: true })).toBeVisible();
+  // Letting go does not open the file as well.
+  await touch('pointerup');
+  await touch('click');
+  await expect(menu).toBeVisible();
+  await expect(page.locator('.window')).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: 'Version history…' }).tap();
+  await expect(page.getByRole('dialog', { name: /^Version history/ })).toBeVisible();
+  await context.close();
+});
+
 test('shrinking the browser never strands a window', async ({ os, page }) => {
   const w = await os.launch('Browser', 'browser');
   const b = await os.settled(w);

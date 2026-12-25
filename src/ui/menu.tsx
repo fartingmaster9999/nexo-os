@@ -44,6 +44,48 @@ export function openMenu(at: Anchor | HTMLElement, items: (MenuItem | false | nu
 }
 export const closeMenu = (): void => useMenu.setState({ menu: null });
 
+const HOLD = 650;
+const STILL = 10;
+/**
+ * Holding a finger still opens a context menu. Android says so itself. Safari on iPhone and iPad
+ * never does, so there the event is made here. Returns a cleanup function.
+ */
+export function startTouchMenus(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let start = { x: 0, y: 0 };
+  let opened = false;
+  const down = (e: PointerEvent) => {
+    clearTimeout(timer);
+    opened = false;
+    const target = e.target as Element;
+    if (e.pointerType !== 'touch' || !e.isPrimary || target.closest('input,textarea,.selectable')) return;
+    const { clientX, clientY, pointerId } = e;
+    start = { x: clientX, y: clientY };
+    timer = setTimeout(() => {
+      const before = useMenu.getState().menu;
+      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY }));
+      opened = useMenu.getState().menu !== before;
+      // As Android does: whatever this finger had begun to drag stays where it was.
+      if (opened) target.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId, pointerType: 'touch' }));
+    }, HOLD);
+  };
+  const move = (e: PointerEvent) => { if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > STILL) clearTimeout(timer); };
+  const stop = (e: Event) => { if (e.isTrusted) clearTimeout(timer); };
+  // Letting go is not also a tap on what is under the menu.
+  const click = (e: MouseEvent) => { if (opened) { opened = false; e.preventDefault(); e.stopPropagation(); } };
+  addEventListener('pointerdown', down, true);
+  addEventListener('pointermove', move, true);
+  for (const type of ['pointerup', 'pointercancel', 'contextmenu', 'scroll']) addEventListener(type, stop, true);
+  addEventListener('click', click, true);
+  return () => {
+    clearTimeout(timer);
+    removeEventListener('pointerdown', down, true);
+    removeEventListener('pointermove', move, true);
+    for (const type of ['pointerup', 'pointercancel', 'contextmenu', 'scroll']) removeEventListener(type, stop, true);
+    removeEventListener('click', click, true);
+  };
+}
+
 export function MenuLayer() {
   const menu = useMenu((s) => s.menu);
   return menu ? <Menu key={`${menu.x},${menu.y},${menu.items.length}`} {...menu} /> : null;

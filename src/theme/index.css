@@ -63,12 +63,19 @@
     user-select: none;
     -webkit-user-select: none;
     overscroll-behavior: none;
+    -webkit-touch-callout: none;
   }
   button { cursor: default; }
   input, textarea, [contenteditable], .selectable { user-select: text; -webkit-user-select: text; }
   ::selection { background: color-mix(in srgb, var(--accent) 45%, transparent); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   [data-quiet-focus]:focus-visible { outline: none; }
+
+  /* Only iPhone and iPad know this property. They zoom the page into any field with smaller text. */
+  @supports (-webkit-touch-callout: none) {
+    input, textarea, select { font-size: max(16px, 1em) !important; }
+    .editor-sheet { font-size: max(16px, 1em); }
+  }
 
   * { scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; }
 }

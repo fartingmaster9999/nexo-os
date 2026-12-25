@@ -7,11 +7,12 @@ import { MemoryDriver } from '@/fs/memory-driver';
 import { VirtualFileSystem } from '@/fs/vfs';
 import { localPlanner, type World } from '@/apps/nexo-ai/planner';
 import { describe as say, perform, runRoutine } from '@/shell/actions';
+import { usableHeight } from '@/shell/Shell';
 import { exportHome, parseBackup } from '@/system/backup';
 import { create, importFiles, moveToTrash, transfer } from '@/system/file-actions';
 import { mountFilesystem, vfs } from '@/system/filesystem';
 import { launch } from '@/system/launch';
-import { useNotifications } from '@/system/notifications';
+import { copyText, useNotifications } from '@/system/notifications';
 import { addRoutine, saveRoutines, useRoutines } from '@/system/routines';
 import { isSaved } from '@/system/session';
 import { DEFAULT_SETTINGS, startSettings, updateSettings, useSettings } from '@/system/settings';
@@ -286,5 +287,21 @@ describe('two tabs', () => {
     expect(set).not.toHaveBeenCalled();
     stop();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('phones and refusals', () => {
+  it('a keyboard laid over the page takes its height away, but zooming and scroll bars do not', () => {
+    const seen = (height: number, scale = 1) => ({ height, scale }) as VisualViewport;
+    expect(usableHeight(800, seen(460.4))).toBe(460);
+    expect(usableHeight(800, seen(785))).toBe(800);
+    expect(usableHeight(800, seen(400, 2))).toBe(800);
+    expect(usableHeight(800, null)).toBe(800);
+  });
+
+  it('says so when the browser refuses the clipboard, or has none', async () => {
+    useNotifications.setState({ items: [], toasts: [], unread: false });
+    expect(await copyText('4')).toBe(false); // jsdom has no clipboard
+    expect(useNotifications.getState().items.map((n) => n.title)).toEqual(['Nothing was copied']);
   });
 });
