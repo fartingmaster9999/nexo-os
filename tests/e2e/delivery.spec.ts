@@ -1,9 +1,11 @@
 import { expect, test as base, type Page } from '@playwright/test';
-import { isError } from './helpers';
+import { Desktop, isError } from './helpers';
 import { serve } from './site.mjs';
 
 const CDN = 'http://127.0.0.1:4274/';
-interface Setup { url: string; cdn: (mode: 'up' | 'down' | 'tampered') => Promise<void>; hits: () => Promise<number> }
+const NEXT = 'http://127.0.0.1:4276/';
+type Mode = 'up' | 'down' | 'tampered' | 'missing' | 'html' | 'disguised' | 'truncated' | 'other-release';
+interface Setup { url: string; cdn: (mode: Mode) => Promise<void>; hits: () => Promise<number>; deploy: (dir: string) => void }
 
 /** Every test has its own page origin, and the stand-in CDN keeps a separate switch for each. */
 const test = base.extend<{ site: Setup }>({
@@ -13,6 +15,7 @@ const test = base.extend<{ site: Setup }>({
     await use({
       url: site.url,
       cdn: async (mode) => expect(await (await fetch(`${CDN}__mode/${port}/${mode}`)).text()).toBe(mode),
+      deploy: (dir) => { site.dir = dir; },
       hits: async () => Number(await (await fetch(`${CDN}__hits/${port}`)).text()),
     });
     await site.close();
@@ -62,6 +65,88 @@ test('refuses tampered CDN files and still starts safely', async ({ page, site }
   await booted(page, site);
   await open(page, 'Calculator', 'calculator');
   expect(await page.evaluate(() => '__pwned' in window)).toBe(false);
+});
+
+for (const mode of ['missing', 'html', 'disguised', 'truncated', 'other-release'] as const) {
+  test(`starts from its own server when the CDN's files are: ${mode}`, async ({ page, site }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await site.cdn(mode);
+    await booted(page, site);
+    await open(page, 'Notes', 'notes');
+    expect(await site.hits()).toBeGreaterThan(0); // the CDN was asked, and refused
+    const styles = await page.evaluate(() => [...document.styleSheets].map((s) => s.href).filter((h) => h?.includes('/assets/')));
+    expect(styles).toEqual([expect.stringMatching(`^${site.url}assets/`)]);
+    await open(page, 'Settings', 'settings');
+    await page.getByRole('button', { name: 'About' }).click();
+    await expect(page.getByText('This server')).toBeVisible();
+    await expect(page.getByText('0.0.1')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+const release = (page: Page) => page.evaluate(() => document.querySelector('meta[name=nexo-release]')!.getAttribute('content')!);
+const controlled = (page: Page) => expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state), { timeout: 20_000 }).toBe('activated');
+/** The releases that are saved on this device. */
+const releases = (page: Page) => page.evaluate(async () => (await caches.keys()).map((key) => key.split(':').at(-1)!));
+const terminal = async (page: Page, line: string) => {
+  const os = new Desktop(page);
+  const w = os.window('terminal');
+  // After a restart its window is open again, but maybe behind another.
+  if (!(await w.count()) || (await w.getAttribute('data-focused')) !== 'true') await os.launch('Terminal', 'terminal');
+  await expect.poll(async () => (await os.screen(w)).trimEnd().endsWith('$')).toBe(true);
+  await w.locator('.xterm-screen').click();
+  await os.shell(w, line);
+  return os.screen(w);
+};
+
+// The second and third are what happens when a site that is already in use changes how it is delivered.
+for (const [name, from, to] of [
+  ['one CDN release to the next', 'dist-e2e-cdn', 'dist-e2e-cdn-next'],
+  ['the self-hosted build to the CDN build', 'dist-e2e', 'dist-e2e-cdn-next'],
+  ['the CDN build back to the self-hosted build', 'dist-e2e-cdn', 'dist-e2e-next'],
+] as const) {
+  test(`updates from ${name}: never mixed, and files are kept`, async ({ page, context, site }) => {
+    site.deploy(from);
+    await booted(page, site);
+    await controlled(page);
+    const first = await release(page);
+    await terminal(page, 'echo kept across updates > ~/kept.txt');
+    site.deploy(to);
+    await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())!.update(); });
+    await expect.poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())!.waiting)), { timeout: 15_000 }).toBe(true);
+    // The open page stays on its own release, also for an app it had not loaded, and after a reload.
+    await open(page, 'Calculator', 'calculator');
+    await page.reload();
+    await expect(page.getByRole('navigation', { name: 'Dock' })).toBeVisible();
+    expect(await release(page)).toBe(first);
+    expect((await scripts(page)).filter((u) => u.startsWith(NEXT))).toEqual([]);
+
+    await page.close();
+    const next = await context.newPage();
+    await context.setOffline(true);
+    await expect(async () => { await booted(next, site); expect(await release(next)).not.toBe(first); }).toPass({ timeout: 8000 });
+    const second = await release(next);
+    expect(second.startsWith('0.0.2-')).toBe(true);
+    expect((await scripts(next)).filter((u) => u.startsWith(CDN))).toEqual([]); // nothing from the old release's folder
+    expect(await terminal(next, 'cat ~/kept.txt')).toContain('kept across updates');
+    await open(next, 'Arcade', 'arcade');
+    await expect.poll(() => releases(next)).toEqual([second]);
+  });
+}
+
+test('without an offline copy, an open page stays on its own release after another is deployed', async ({ page, site }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } })); // so nothing is saved
+  await booted(page, site);
+  site.deploy('dist-e2e-cdn-next');
+  await open(page, 'Notes', 'notes'); // the old release's folder on the CDN still has it
+  await site.cdn('down');
+  await page.getByRole('navigation', { name: 'Dock' }).getByRole('button', { name: /^Calculator/ }).click();
+  // No server has the right file any more. The other release's file is not used in its place.
+  await expect(page.getByText('Calculator could not be downloaded')).toBeVisible();
+  expect((await scripts(page)).filter((u) => u.startsWith(NEXT))).toEqual([]);
+  await booted(page, site);
+  expect((await release(page)).startsWith('0.0.2-')).toBe(true);
 });
 
 test('once cached, works with the CDN gone and the network off', async ({ page, context, site }) => {

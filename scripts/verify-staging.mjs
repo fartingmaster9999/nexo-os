@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { resolveReleaseCdnBase } from '../delivery/cdn-base.ts';
 import { headerRules, headersFor, pagePolicy } from '../delivery/headers.ts';
 
 const TYPES = { html: 'text/html', js: 'javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', woff2: 'font/woff2', txt: 'text/plain' };
@@ -24,7 +25,7 @@ async function get(path) {
   return { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) };
 }
 const sha384 = (body) => `sha384-${createHash('sha384').update(body).digest('base64')}`;
-const rules = headerRules(null, pagePolicy(null));
+let rules = [];
 
 function checkHeaders(path, { headers }) {
   for (const [name, value] of Object.entries(headersFor(rules, path))) {
@@ -43,12 +44,18 @@ if (first.status !== 200) {
   process.exit(1);
 }
 const release = JSON.parse(first.body.toString());
-expect(release.cdnBase === null, 'This is the CDN build. Staging must use the self-hosted one');
+if (release.cdnBase !== null) {
+  const { nexo } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  expect(release.cdnBase === resolveReleaseCdnBase(nexo.cdnBase, release.version), `The page uses ${release.cdnBase}, which is not this project's CDN folder for version ${release.version}`);
+}
 
 // Every file is there, unchanged, with the right type and headers.
 const hashes = { ...Object.fromEntries(Object.entries(release.files).map(([file, { integrity }]) => [file, integrity])), ...release.extras };
 const paths = ['/', '/index.html', '/sw.js', '/release.json', ...Object.keys(hashes).map((file) => `/${file}`)];
 const got = Object.fromEntries(await Promise.all(paths.map(async (path) => [path, await get(path)])));
+// The page's one inline script is the import map with the hashes. The policy must allow it and nothing else.
+const map = /<script type="importmap">([^<]*)<\/script>/.exec(got['/'].body.toString())?.[1];
+rules = headerRules(release.cdnBase, pagePolicy(release.cdnBase, map ? [`sha256-${createHash('sha256').update(map).digest('base64')}`] : []));
 for (const [path, response] of Object.entries(got)) {
   expect(response.status === 200, `${path} answered ${response.status}`);
   if (response.status !== 200) continue;
@@ -80,5 +87,5 @@ if (existsSync('dist/release.json')) {
 }
 for (const note of notes) console.log(`Note: ${note}`);
 for (const problem of problems) console.error(`Problem: ${problem}`);
-console.log(problems.length ? `${problems.length} problems on ${origin.host}.` : `${origin.host} serves release ${release.id}: ${paths.length} addresses, headers, caching and fallback are right.`);
+console.log(problems.length ? `${problems.length} problems on ${origin.host}.` : `${origin.host} serves release ${release.id} (${release.cdnBase ? 'CDN' : 'self-hosted'} build): ${paths.length} addresses, headers, caching and fallback are right.`);
 process.exitCode = problems.length ? 1 : 0;

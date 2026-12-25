@@ -52,6 +52,8 @@
     "verify:builds": "node scripts/verify-builds.mjs",
     "headers:nginx": "node scripts/nginx-headers.mjs",
     "headers:vercel": "node scripts/vercel-config.mjs",
+    "vercel:output": "node scripts/vercel-output.mjs",
+    "verify:cdn": "node scripts/verify-cdn.mjs",
     "verify:staging": "node scripts/verify-staging.mjs",
     "check": "npm run typecheck && npm run lint && node scripts/notices.mjs --check && node scripts/vercel-config.mjs --check && npm run test"
   },

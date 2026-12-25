@@ -81,7 +81,7 @@ particular, nothing in a page can stop other sites from framing it. Every build 
 | Host | What to do |
 | --- | --- |
 | Cloudflare Pages, Netlify | Nothing. They read `dist/_headers` |
-| Vercel | Nothing. It reads the committed `vercel.json`, which is for the self-hosted build only. See [Staging](STAGING.md) |
+| Vercel | Nothing. It reads the committed `vercel.json`, which is for the self-hosted build. For the CDN build, use `npm run vercel:output`. See [Staging](STAGING.md) |
 | nginx | `npm run -s headers:nginx > nexo-headers.conf`, and `include` it in the `server` block |
 | Anything else | Copy the rules from `headers` in `dist/release.json` |
 
@@ -120,13 +120,35 @@ was written, in December 2026:
   open-source projects, which NexoOS is under the MIT license.
 - **Published versions are permanent.** Deleting a tag does not remove its files from the CDN.
 
+## Where releases are published
+
+Built files are not in the source, so jsDelivr cannot serve `main` or an ordinary commit. A release tag points at a
+commit that adds them. The alternatives were considered, and this is why it stays that way:
+
+| | Protection against a changed release | What it adds |
+| --- | --- | --- |
+| **A tag in this repository** (used) | Hashes in the page. jsDelivr also keeps the first copy it fetched | Nothing. The files sit beside the source they were built from |
+| A separate repository for built files | The same | A second place to secure, and no link between a build and its source |
+| An npm package | The same, and npm refuses to replace a version | An npm account and publishing token, which become a way to attack every user |
+
+A commit hash in the address, in place of a version, would add little: the page already refuses any file that is not
+the one it was built with. If a tag were moved, NexoOS would load from your server instead.
+
+jsDelivr recommends npm for packages that people install, which NexoOS is not. To protect the tags, add a GitHub rule
+for `v*` that forbids updating and deleting them.
+
+The CDN learns each visitor's IP address and the address of your site, which browsers send along so that hashes can be
+checked. It never receives files, settings or anything else a person does in NexoOS. Use the self-hosted build if
+even that is too much.
+
 ## Releasing
 
 1. Raise `version` in `package.json` and commit to `main`.
 2. Run `npm run release`. Nothing is pushed.
 3. Inspect the tag, including the name and email address it carries, then push it with the command the script
    prints. This publishes and cannot be undone.
-4. Put the files in that tag's `dist/` on your host, with the headers above.
+4. Run `npm run verify:cdn -- v<version>`, which checks every file on the CDN against the tag.
+5. Put the files in that tag's `dist/` on your host, with the headers above. For Vercel, see [Staging](STAGING.md).
 
 The release is made in a separate, clean checkout of the commit, so files that Git ignores cannot reach it. The
 script stops if:
