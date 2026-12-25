@@ -169,7 +169,7 @@ export default function EditorApp({ args }: AppProps) {
       )}
       <div className={`flex min-h-0 flex-1 ${prefs.mono ? 'font-mono text-sm' : 'font-body text-base'} leading-[1.65]`}>
         {numbers && <div ref={gutter} aria-hidden className="shrink-0 overflow-hidden py-3 pr-3 pl-4 text-right text-faint tabular-nums select-none"><pre className="pb-8 [font:inherit]">{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</pre></div>}
-        <textarea ref={area} autoFocus value={text} aria-label={`Contents of ${name}`} wrap={prefs.wrap ? 'soft' : 'off'} spellCheck={!prefs.mono} data-quiet-focus
+        <textarea ref={area} autoFocus={win.focused} value={text} aria-label={`Contents of ${name}`} wrap={prefs.wrap ? 'soft' : 'off'} spellCheck={!prefs.mono} data-quiet-focus
           className={`min-w-0 flex-1 resize-none bg-transparent py-3 pr-5 outline-none ${numbers ? 'pl-1' : 'pl-5'}`} placeholder="Start typing"
           onChange={(e) => setText(e.target.value)} onSelect={track} onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop; }} />
       </div>

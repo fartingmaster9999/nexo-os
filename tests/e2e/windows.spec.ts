@@ -206,3 +206,42 @@ for (const [name, app, minimized] of [['Terminal', 'terminal', false], ['Notes',
     await expect(text).toBeFocused();
   });
 }
+
+for (const [name, app, chunk] of [['Notes', 'notes', 'NotesApp'], ['Text Editor', 'editor', 'EditorApp']] as const) {
+  test(`${name} leaves the keyboard alone when it loads behind another window`, async ({ os, page }) => {
+    const w = await os.launch(name, app);
+    const text = w.locator('textarea');
+    await expect(text).toBeFocused();
+    const calc = await os.launch('Calculator', 'calculator');
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    // Load it last, once Calculator already has the keyboard.
+    let load = () => {};
+    const turn = new Promise<void>((resolve) => { load = resolve; });
+    await page.route((url) => url.pathname.includes(chunk), async (route) => { await turn; await route.continue(); });
+    await page.reload();
+    await os.ready();
+    await page.keyboard.type('4');
+    await expect(calc.getByRole('status', { name: 'Display' })).toHaveText('4');
+    load();
+    await expect(text).toBeVisible();
+    await page.keyboard.type('2');
+    await expect(calc.getByRole('status', { name: 'Display' })).toHaveText('42');
+    await os.dock(name).click();
+    await expect(text).toBeFocused();
+  });
+}
+
+test('shortcuts work from the moment the desktop appears', async ({ os, page }) => {
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('nav[aria-label="Dock"]')) return;
+      observer.disconnect();
+      dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true }));
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.reload();
+  await os.ready();
+  await expect(page.getByRole('dialog', { name: 'Activities' })).toBeVisible();
+});
