@@ -80,12 +80,19 @@ particular, nothing in a page can stop other sites from framing it. Every build 
 
 | Host | What to do |
 | --- | --- |
-| Cloudflare Pages, Netlify | Nothing. They read `dist/_headers` |
+| Cloudflare Workers, Netlify | Nothing. They read `dist/_headers`. For Cloudflare, see below |
 | nginx | `npm run -s headers:nginx > nexo-headers.conf`, and `include` it in the `server` block |
 | Anything else | Copy the rules from `headers` in `dist/release.json` |
 
 Do this again for every build, because the policy contains hashes and the CDN version. The rules assume NexoOS
 is at the root of its origin. In a folder, put the folder in front of each path.
+
+**Cloudflare.** `wrangler.jsonc` makes it a Worker that only serves `dist/`. Set the build command to `npm run build` and
+the deploy command to `npx wrangler deploy`. Keep that file: without it, Wrangler tries to rewrite `vite.config.ts` to add
+Cloudflare's Vite plugin, and fails. NexoOS does not need the plugin, which is for projects with Worker code.
+
+Cloudflare Pages is not a good fit. Without a `404.html` it answers every missing file with the page itself, and
+browsers would then keep that answer for a year for anything under `/assets/`.
 
 | Header | Value | Why |
 | --- | --- | --- |

@@ -1,0 +1,12 @@
+// Cloudflare Workers, serving the files in dist/ and nothing else: there is no Worker code.
+// This file also has to exist. Without it, "wrangler deploy" tries to set the project up by itself
+// and to rewrite vite.config.ts, which fails. NexoOS does not need Cloudflare's Vite plugin.
+{
+  "name": "nexo-os",
+  "compatibility_date": "2026-12-24",
+  "assets": {
+    "directory": "./dist",
+    // A missing file is a 404, never the page.
+    "not_found_handling": "none"
+  }
+}

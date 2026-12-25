@@ -5,6 +5,7 @@ coverage/
 test-results/
 playwright-report/
 .vite/
+.wrangler/
 *.tsbuildinfo
 *.log
 .env
