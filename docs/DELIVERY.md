@@ -32,7 +32,8 @@ file is expected, unchanged and identical between runs.
 The CDN is therefore never half used. A reply that arrives after step 3 is ignored, not run. If the CDN copy
 did begin to run and then failed, no second copy is started and the page reports the error.
 
-Opening an app works the same way. If the CDN has failed since startup, the app comes from your server and
+Opening an app, and loading a part of the desktop that starting did not need, work the same way. If the CDN has
+failed since startup, the file comes from your server and
 connects to the core that is already running. After one failure the CDN is not asked again on that visit.
 
 ## What the hashes cover
@@ -41,7 +42,7 @@ connects to the core that is already running. After one failure the CDN is not a
 | --- | --- | --- |
 | Page, loader, service worker | Trusted: your server | Trusted: your server |
 | Core scripts and stylesheet | Trusted: your server | Hash on each download |
-| App scripts | Trusted: your server | Hash on each download |
+| App and part scripts | Trusted: your server | Hash on each download |
 | Fonts | Trusted: your server | Trusted: your server |
 | Files saved for offline use | Hash | Hash |
 

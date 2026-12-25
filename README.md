@@ -110,19 +110,23 @@ The Browser app loads the address you type directly from that site, which sees a
 Browser tests need `npx playwright install` once. With `PW_CHANNEL=chrome`, the Chromium tests use installed Chrome.
 
 - [Architecture](docs/ARCHITECTURE.md): how the layers fit, and how to add an app
+- [Security review](docs/SECURITY-REVIEW.md): the 36 actions, what can start them, and what was fixed
 - [Delivery](docs/DELIVERY.md): hosting, the CDN, offline support and releases
 
 ## Known limitations
 
 - Tested in Chromium, Firefox and Playwright's WebKit, on Windows and Linux. Safari itself, on a Mac or an iPhone,
-  has not been tested. The file dragging tests skip WebKit on Windows, which has no custom drag data.
+  has not been tested. That matters most for holding a finger to open a menu, the on-screen keyboard, and sound. The file dragging tests skip WebKit on Windows, which has no custom drag data.
 - Many websites refuse to be embedded, so the Browser app cannot show them. It offers a real tab instead.
 - The terminal runs a small set of built-in commands. It cannot run programs or reach a network.
 - `grep` matches plain text, not regular expressions. `sh` runs a file of commands, without loops or conditions.
 - Nexo AI understands a fixed set of requests, in English. It asks when it is unsure, and cannot hold a conversation.
 - Timers ring only while NexoOS is open. Otherwise it says what was missed the next time.
-- Undo lasts until the page is closed. Version history stays, up to 20 versions of a file, and is not part of a backup.
-- Two tabs share files but not windows. The last tab to change its layout decides what is restored.
+- Safari may play no sound when a timer ends, and phones may pause the page, so a timer can be late there.
+- Phones can close a page in the background without warning. Notes are saved first. Unsaved text in Text Editor is lost.
+- Undo lasts until the page is closed or restarted, and each tab has its own.
+- Version history stays, up to 20 versions of a file. A backup holds the home folder only: no versions, settings or routines.
+- Two tabs share files, timers, routines and notifications, but not windows. The last tab to change its layout decides what is restored.
 - There is no sync between devices.
 
 ## License

@@ -400,7 +400,7 @@ export const ACTIONS: readonly Action[] = [
   },
   { id: 'system.fullscreen', title: 'Toggle full screen', icon: Expand, risk: 'view', keywords: 'browser', available: canFullscreen, run: () => toggleFullscreen() },
   { id: 'system.suspend', title: 'Suspend', icon: Moon, risk: 'view', keywords: 'sleep rest screen', run: () => shell.set({ suspended: true, overview: 'closed' }) },
-  { id: 'system.restart', title: 'Restart NexoOS', icon: RotateCw, risk: 'view', keywords: 'reload refresh', run: async () => { if (!await restartSafely()) throw new Declined('NexoOS is still running'); } },
+  { id: 'system.restart', title: 'Restart NexoOS', icon: RotateCw, risk: 'change', keywords: 'reload refresh', run: async () => { if (!await restartSafely()) throw new Declined('NexoOS is still running'); } },
   { id: 'system.guide', title: 'Set up and learn NexoOS', icon: FileText, risk: 'view', keywords: 'help tour tips shortcuts onboarding', run: () => { launch('guide'); } },
 ];
 
