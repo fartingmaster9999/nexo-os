@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, ShieldCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { exportHome } from '@/system/backup';
+import { loadPart } from '@/lib/parts';
 import { errorText } from '@/fs/errors';
 import { DESKTOP } from '@/fs/path';
 import { downloadBytes } from '@/system/file-actions';
@@ -12,7 +12,7 @@ import { updateSettings, useSettings } from '@/system/settings';
 import { useUndo } from '@/system/undo';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { useShell } from '@/shell/state';
-import { performAloud } from '@/shell/actions';
+import { performAloud } from '@/shell/perform';
 import { ACCENTS, type AccentId } from '@/theme/accents';
 import { WALLPAPERS, paintWallpaper, type WallpaperId } from '@/theme/wallpapers';
 import { Button, Segmented, Toggle } from '@/ui/controls';
@@ -125,7 +125,7 @@ function Safety() {
     setNote(granted ? '' : 'Your browser declined for now. It usually agrees once you use NexoOS often, bookmark it or install it.');
   };
   const backup = async () => {
-    try { downloadBytes(`nexo-os-backup-${new Date().toLocaleDateString('en-CA')}.json`, await exportHome(vfs()), 'application/json'); } catch (e) { notify({ title: 'Backup failed', body: errorText(e), tone: 'error', appId: 'guide' }); }
+    try { downloadBytes(`nexo-os-backup-${new Date().toLocaleDateString('en-CA')}.json`, await (await loadPart('backup')).exportHome(vfs()), 'application/json'); } catch (e) { notify({ title: 'Backup failed', body: errorText(e), tone: 'error', appId: 'guide' }); }
   };
   const item = (title: string, text: ReactNode, action: ReactNode) => <div className="flex items-center gap-5 py-4 max-sm:flex-col max-sm:items-start"><div className="flex-1"><p className="text-base font-medium">{title}</p><p className="text-dim">{text}</p></div>{action}</div>;
   return (

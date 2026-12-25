@@ -1,7 +1,6 @@
 import { evaluate, formatResult } from '@/apps/calculator/evaluate';
-import type { Value, Values } from '@/system/action-types';
+import { MAX_STEPS, type Value, type Values } from '@/system/action-types';
 import type { ActionRef } from '@/system/notifications';
-import { MAX_STEPS } from '@/system/routines';
 import { WALLPAPERS, isWallpaperId } from '@/theme/wallpapers';
 
 /** What a planner may know about the desktop. Reading is all it can do. */

@@ -27,6 +27,8 @@ report['Core JS + CSS, gzip'] = await zipped(release.core);
 // Every app is one script: all styles are part of the core.
 report['Terminal, on first open, gzip'] = await zipped(assets.filter((a) => /TerminalApp/.test(a)));
 report['Other apps in total, gzip'] = await zipped(assets.filter((a) => /App-/.test(a) && !/TerminalApp/.test(a)));
+report['Parts, loaded once the desktop is idle, gzip'] = await zipped(assets.filter((a) => a.endsWith('.js') && !/App-/.test(a) && !release.core.includes(a)));
+report['Everything, gzip'] = await zipped(assets.filter((a) => /\.(js|css)$/.test(a)));
 
 const server = await preview({ root, configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 4276 }, logLevel: 'error' });
 const url = 'http://127.0.0.1:4276/';

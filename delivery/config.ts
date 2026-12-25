@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import type { UserConfig } from 'vite';
+import type { Plugin, UserConfig } from 'vite';
 import { nexoDelivery, type DeliveryOptions } from './plugin.ts';
 
 /**
@@ -10,6 +10,30 @@ import { nexoDelivery, type DeliveryOptions } from './plugin.ts';
  */
 const STARTED = 'globalThis.__nexoStarted=1;';
 
+/**
+ * Vite wraps every import() in a kilobyte of code that fetches the stylesheets and preloads of that
+ * file. Here there are none, which delivery/plugin.ts checks, so all that is left is the import.
+ */
+const plainImports: Plugin = {
+  name: 'nexo-plain-imports',
+  apply: 'build',
+  enforce: 'pre',
+  load: (id) => (id.endsWith('vite/preload-helper.js') ? 'export const __vitePreload = (load) => load();' : undefined),
+};
+
+/**
+ * Every line of an icon carries a random React key. Keys matter only to lists that change, which
+ * these never do, and random text is the one thing that does not compress.
+ */
+const iconsWithoutKeys: Plugin = {
+  name: 'nexo-icons-without-keys',
+  apply: 'build',
+  transform: {
+    filter: { id: /lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/ },
+    handler: (code) => ({ code: code.replace(/,\s*key: "[a-z0-9]+"/g, ''), map: null }),
+  },
+};
+
 /** The whole build configuration. Tests use it to make several releases side by side. */
 export const nexoConfig = (options: DeliveryOptions): UserConfig => ({
   root: fileURLToPath(new URL('..', import.meta.url)),
@@ -17,7 +41,7 @@ export const nexoConfig = (options: DeliveryOptions): UserConfig => ({
   base: './',
   // Nothing here reads .env files, so nothing in one can reach a build.
   envDir: false,
-  plugins: [react(), tailwindcss(), nexoDelivery(options)],
+  plugins: [plainImports, iconsWithoutKeys, react(), tailwindcss(), nexoDelivery(options)],
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   define: { __NEXO_VERSION__: JSON.stringify(options.version) },
   build: {

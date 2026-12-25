@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cleanEnv } from '../../scripts/lib/env.mjs';
 import { listFiles, verifyDist } from '../../scripts/lib/verify.mjs';
@@ -78,6 +79,21 @@ describe('building for the CDN', () => {
     // NODE_ENV=development would have shipped React's development build.
     expect(listFiles(built).filter((f) => f.endsWith('.js')).some((f) => readFileSync(join(built, f), 'utf8').includes('react.dev/link/'))).toBe(false);
   });
+});
+
+it('starts with a small core, which leaves out what starting does not need', () => {
+  const { core, files } = JSON.parse(readFileSync(join(built, 'release.json'), 'utf8')) as { core: string[]; files: Record<string, unknown> };
+  const read = (names: string[]) => names.map((name) => readFileSync(join(built, name)));
+  expect(core).toHaveLength(4);
+  const size = read(core).reduce((sum, data) => sum + gzipSync(data).length, 0) / 1024;
+  expect(size, 'kB of core, compressed. Something that belongs in src/parts may have been imported directly').toBeLessThan(132);
+  // One sentence from each part. Finding it in the core means the part went along with it.
+  const text = Buffer.concat(read(core)).toString();
+  for (const [part, sentence] of [['actions', 'You decided against it'], ['look', 'There is no preview for this kind of file'], ['popups', 'Click or press any key to resume'], ['backup', 'not a NexoOS backup']] as const) {
+    const [file] = Object.keys(files).filter((name) => name.startsWith(`assets/${part}-`));
+    expect(readFileSync(join(built, file!), 'utf8'), part).toContain(sentence);
+    expect(text, part).not.toContain(sentence);
+  }
 });
 
 describe('checking a build', () => {

@@ -4,12 +4,13 @@ import { APPS, getApp } from '@/apps/registry';
 import type { AppProps } from '@/apps/types';
 import { HOME, displayPath } from '@/fs/path';
 import { formatBytes, formatModified, plural } from '@/lib/format';
-import { ACTIONS, checkArgs, describe, getAction, perform, performAloud } from '@/shell/actions';
-import { clearActivity, useActivity, type Source } from '@/system/activity';
+import { part } from '@/lib/parts';
+import { performAloud } from '@/shell/perform';
+import type { Source } from '@/system/activity';
 import { vfs } from '@/system/filesystem';
 import { openPath } from '@/system/launch';
 import { flash, type ActionRef } from '@/system/notifications';
-import { addRoutine, removeRoutine, updateRoutines, useRoutines, type Routine } from '@/system/routines';
+import type { Routine } from '@/system/routines';
 import { useSettings } from '@/system/settings';
 import { record, useUndo } from '@/system/undo';
 import { HeaderBar, useWindow } from '@/system/window-api';
@@ -36,7 +37,7 @@ const planner: Planner = localPlanner;
 const world = (): World => ({
   now: new Date(),
   apps: APPS.filter((a) => !a.hidden),
-  routines: useRoutines.getState().routines,
+  routines: actions().useRoutines.getState().routines,
   find: (name) => vfs().search(name, HOME, 40),
   usage: async () => {
     const [{ used, capacity }, home] = await Promise.all([vfs().usage(), vfs().measure(HOME)]);
@@ -47,17 +48,19 @@ const world = (): World => ({
 /** A plan is input like any other. A step no action accepts is reported, never attempted. */
 function checkPlan(steps: ActionRef[]): string | null {
   for (const [id, args] of steps) {
-    const action = getAction(id);
+    const action = actions().getAction(id);
     if (!action) return `NexoOS has no action called “${id}”.`;
-    try { checkArgs(action, args); } catch (error) { return `${action.title}: ${(error as Error).message}.`; }
+    try { actions().checkArgs(action, args); } catch (error) { return `${action.title}: ${(error as Error).message}.`; }
   }
   return null;
 }
+/** Loaded along with this app, which lists it under `needs`. */
+const actions = () => part('actions');
 const undoLast = { label: 'Undo', run: () => void performAloud('undo', {}, 'desktop') };
 /** Where exactly, when a step names a file: two can have the same name. */
 const places = (args: ActionRef[1]) => ['path', 'folder'].flatMap((key) => (typeof args?.[key] === 'string' ? [displayPath(args[key])] : [])).join(' → ');
 /** Only looking and arranging: nothing that would need undoing. */
-const harmless = (steps: ActionRef[]) => steps.every(([id]) => getAction(id)?.risk === 'view');
+const harmless = (steps: ActionRef[]) => steps.every(([id]) => actions().getAction(id)?.risk === 'view');
 
 const IDEAS = ['Put Files and Notes side by side', 'Remind me in 20 minutes to stretch', 'Make a folder called Ideas in Documents', 'Turn on night light and focus for 25 minutes'];
 
@@ -74,7 +77,7 @@ export default function NexoAiApp({ args }: AppProps) {
   const run = async (id: number, steps: ActionRef[]) => {
     update(id, () => ({ state: 'running', results: [] }));
     for (const [action, values] of steps) {
-      const result = await perform(action, values, 'assistant');
+      const result = await actions().perform(action, values, 'assistant');
       update(id, (t) => ({ results: [...t.results, result] }));
       if (!result.ok) return update(id, () => ({ state: 'stopped' }));
     }
@@ -157,7 +160,7 @@ function Answer({ turn, reply, onRun, onAsk }: { turn: Turn; reply: Reply; onRun
   const win = useWindow();
   if (reply.kind === 'answer') return <Card><p className="selectable text-base">{reply.text}</p></Card>;
   if (reply.kind === 'unclear') {
-    return <Card><p>{reply.text}</p><details className="mt-1.5 text-dim"><summary className="w-fit hover:text-ink">What I can do</summary><ul className="mt-1.5 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">{ACTIONS.map((a) => <li key={a.id}>{a.title}</li>)}</ul></details></Card>;
+    return <Card><p>{reply.text}</p><details className="mt-1.5 text-dim"><summary className="w-fit hover:text-ink">What I can do</summary><ul className="mt-1.5 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">{actions().ACTIONS.map((a) => <li key={a.id}>{a.title}</li>)}</ul></details></Card>;
   }
   if (reply.kind === 'files') {
     return <Card>{reply.items.length ? <><p className="mb-1.5">{plural(reply.items.length, 'match', 'matches')} for “{reply.query}”</p><ul className="grid gap-0.5">{reply.items.map((i) => <li key={i.path}><FileButton item={i} onClick={() => void openPath(i.path)} /></li>)}</ul></> : <p>There is nothing called “{reply.query}” in your home folder.</p>}</Card>;
@@ -170,7 +173,7 @@ function Answer({ turn, reply, onRun, onAsk }: { turn: Turn; reply: Reply; onRun
   const save = () => win.ask({
     title: 'Save as a routine', body: 'It will be in search under this name, and in the Routines view.', confirm: 'Save', input: { label: 'Name', value: turn.request.slice(0, 60) },
     submit: (name) => {
-      const made = addRoutine({ name, windows: [], steps });
+      const made = actions().addRoutine({ name, windows: [], steps });
       record(`Save the routine “${made.name}”`, made.undo, 'system');
       flash(`Saved “${made.name}”`, undoLast);
     },
@@ -180,13 +183,13 @@ function Answer({ turn, reply, onRun, onAsk }: { turn: Turn; reply: Reply; onRun
       <ol className="grid gap-1.5" aria-label="Steps">
         {steps.map(([id, args], i) => {
           const result = turn.results[i];
-          const Icon = getAction(id)!.icon;
+          const Icon = actions().getAction(id)!.icon;
           return (
             <li key={i} className="flex items-start gap-2.5">
               <span className={cx('mt-0.5 grid size-5 shrink-0 place-items-center rounded-full', result ? (result.ok ? 'bg-ok/20 text-ok' : 'bg-danger/20 text-danger') : 'text-dim')}>
                 {result ? (result.ok ? <Check size={13} strokeWidth={3} /> : <X size={13} strokeWidth={3} />) : <Icon size={15} strokeWidth={1.9} />}
               </span>
-              <span className="min-w-0 break-words">{describe(id, args)}{places(args) && <span className="block text-2xs break-all text-dim">{places(args)}</span>}{result && !result.ok && <span className="block text-danger">{result.text}</span>}</span>
+              <span className="min-w-0 break-words">{actions().describe(id, args)}{places(args) && <span className="block text-2xs break-all text-dim">{places(args)}</span>}{result && !result.ok && <span className="block text-danger">{result.text}</span>}</span>
             </li>
           );
         })}
@@ -212,6 +215,7 @@ const FileButton = ({ item, onClick }: { item: Item; onClick: () => void }) => (
 
 function Routines() {
   const win = useWindow();
+  const { useRoutines } = actions();
   const routines = useRoutines((s) => s.routines);
   const capture = <Button tone="accent" icon={Save} onClick={() => void performAloud('routine.save', {}, 'assistant')}>Save this desktop</Button>;
   if (!routines.length) {
@@ -220,14 +224,14 @@ function Routines() {
   const rename = (r: Routine) => win.ask({
     title: 'Rename routine', confirm: 'Rename', input: { label: 'Name', value: r.name },
     submit: (name) => {
-      updateRoutines((all) => {
+      actions().updateRoutines((all) => {
         if (all.some((x) => x.id !== r.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Another routine has this name.');
         return all.map((x) => (x.id === r.id ? { ...x, name: name.slice(0, 60) } : x));
       });
     },
   });
   const remove = (r: Routine) => {
-    record(`Delete the routine “${r.name}”`, removeRoutine(r.id), 'system');
+    record(`Delete the routine “${r.name}”`, actions().removeRoutine(r.id), 'system');
     flash(`Deleted “${r.name}”`, undoLast);
   };
   return (
@@ -244,7 +248,7 @@ function Routines() {
                 <Button tone="accent" icon={Play} onClick={() => void performAloud('routine.run', { routine: r.id }, 'assistant')}>Run</Button>
               </div>
               {r.windows.length > 0 && <p className="mt-1.5 flex items-center gap-1.5 text-dim">{r.windows.slice(0, 8).map((w, i) => { const app = getApp(w.appId); return app && <app.icon key={i} size={20} />; })}<span className="ml-1">{plural(r.windows.length, 'window')}</span></p>}
-              {r.steps.length > 0 && <ol className="mt-1.5 grid gap-0.5 text-dim">{r.steps.map(([id, args], i) => <li key={i}>{describe(id, args)}</li>)}</ol>}
+              {r.steps.length > 0 && <ol className="mt-1.5 grid gap-0.5 text-dim">{r.steps.map(([id, args], i) => <li key={i}>{actions().describe(id, args)}</li>)}</ol>}
             </li>
           ))}
         </ul>
@@ -258,6 +262,7 @@ function Routines() {
 const SOURCES: Record<Source, string> = { search: 'Search', assistant: 'Nexo AI', routine: 'Routine', terminal: 'Terminal', desktop: 'Desktop' };
 
 function Activity() {
+  const { clearActivity, useActivity } = actions();
   const log = useActivity((s) => s.log);
   const last = useUndo((s) => s.past.at(-1)?.label);
   const h24 = useSettings((s) => s.clock24h);

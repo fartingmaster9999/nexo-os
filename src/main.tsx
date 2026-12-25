@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import '@/theme/index.css';
-import { startDelivery } from '@/lib/delivery';
+import { savingData, startDelivery } from '@/lib/delivery';
+import { loadPartsWhenIdle } from '@/lib/parts';
 import { Shell, syncArea } from '@/shell/Shell';
 import { restart } from '@/system/erase';
 import { mountFilesystem, vfs } from '@/system/filesystem';
@@ -27,6 +28,7 @@ async function boot(): Promise<void> {
     notify({ title: 'Files will not be saved', body: 'This browser is blocking storage, so everything disappears when the tab closes.', tone: 'error' });
   }
   startDelivery();
+  if (!savingData()) void loadPartsWhenIdle();
 }
 
 declare global {

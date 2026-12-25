@@ -5,7 +5,7 @@ import { errorText } from '@/fs/errors';
 import { HOME, basename, dirname, displayPath } from '@/fs/path';
 import { downloadBytes } from '@/system/file-actions';
 import { vfs } from '@/system/filesystem';
-import { Markdown } from '@/lib/markdown';
+import { Part } from '@/ui/Part';
 import { launch } from '@/system/launch';
 import { showHistory } from '@/system/quick-look';
 import { storage } from '@/system/settings';
@@ -236,7 +236,7 @@ export default function EditorApp({ args }: AppProps) {
 function Preview({ text }: { text: string }) {
   // Typing always comes first; the preview catches up when there is time.
   const later = useDeferredValue(text);
-  const view = useMemo(() => <Markdown text={later} />, [later]);
+  const view = useMemo(() => <Part name="look">{({ Markdown }) => <Markdown text={later} />}</Part>, [later]);
   return <div aria-label="Preview" role="region" tabIndex={0} data-quiet-focus className="min-h-0 min-w-0 flex-1 overflow-auto border-line bg-raised/50 px-6 py-5 text-base max-sm:border-t sm:border-l">{view}</div>;
 }
 

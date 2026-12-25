@@ -1,15 +1,14 @@
 import { CircleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getApp } from '@/apps/registry';
-import { formatTime } from '@/lib/format';
+import { usePart } from '@/lib/parts';
 import { hideToast, useFlash, useNotifications, type Notification } from '@/system/notifications';
 import { useSettings } from '@/system/settings';
-import { useClock } from '@/system/status';
 import { NexoMark } from '@/ui/app-icons';
 import { IconButton } from '@/ui/controls';
 import { cx } from '@/ui/cx';
 import { useWm } from '@/wm/store';
-import { performRef } from './actions';
+import { performRef } from './perform';
 import { shell, useShell } from './state';
 
 export function SnapPreview() {
@@ -106,33 +105,7 @@ export function Snackbar() {
 /** A resting screen. Not called a lock on purpose: it does not protect anything. */
 export function SuspendScreen() {
   const on = useShell((s) => s.suspended);
-  return on ? <Suspended /> : null;
-}
-function Suspended() {
-  const now = useClock();
-  const h24 = useSettings((s) => s.clock24h);
-  useEffect(() => {
-    const wake = (e: Event) => {
-      e.preventDefault();
-      e.stopPropagation();
-      shell.set({ suspended: false });
-    };
-    // Ignore the very click that suspended.
-    const timer = setTimeout(() => {
-      addEventListener('pointerdown', wake, true);
-      addEventListener('keydown', wake, true);
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      removeEventListener('pointerdown', wake, true);
-      removeEventListener('keydown', wake, true);
-    };
-  }, []);
-  return (
-    <div role="dialog" aria-label="Suspended" className="fixed inset-0 z-[100] grid animate-fade cursor-none place-content-center bg-black/88 text-center backdrop-blur-2xl">
-      <p className="text-[clamp(4rem,14vw,9rem)] leading-none font-medium tracking-tight tabular-nums">{formatTime(now, h24).replace(/\s?[AP]M/i, '')}</p>
-      <p className="mt-4 text-xl text-dim">{new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(now)}</p>
-      <p className="mt-16 text-faint">Click or press any key to resume</p>
-    </div>
-  );
+  const { part, error } = usePart('popups', on);
+  useEffect(() => { if (on && error) shell.set({ suspended: false }); }, [on, error]);
+  return on && part ? <part.Suspended /> : null;
 }

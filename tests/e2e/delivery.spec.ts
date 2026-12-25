@@ -52,9 +52,9 @@ test('falls back to its own server when the CDN is down', async ({ page, site })
   await site.cdn('down');
   await booted(page, site);
   await open(page, 'Notes', 'notes');
-  const code = await page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name).filter((u) => /assets\/.*\.js/.test(u)));
-  // The whole core and the app. The CDN answered everything with an error, so none of it ran.
-  expect(new Set(code.filter((u) => u.startsWith(site.url))).size).toBe(4);
+  const code = () => page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name).filter((u) => /assets\/.*\.js/.test(u)));
+  // The core is three files, then the four parts and the app. The CDN answered everything with an error, so none of it ran.
+  await expect.poll(async () => new Set((await code()).filter((u) => u.startsWith(site.url))).size).toBe(8);
 });
 
 test('refuses tampered CDN files and still starts safely', async ({ page, site }) => {

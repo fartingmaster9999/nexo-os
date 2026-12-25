@@ -55,13 +55,14 @@ export function nexoDelivery({ version, cdnBase }: DeliveryOptions): Plugin {
         const entry = chunks.find((c) => c.isEntry)!;
         const core = [entry.fileName];
         for (const name of core) for (const dep of chunks.find((c) => c.fileName === name)!.imports) if (!core.includes(dep)) core.push(dep);
-        const apps: Record<string, string> = {};
+        const lazy: Record<string, string> = {};
         for (const chunk of chunks.filter((c) => !core.includes(c.fileName))) {
-          const id = chunk.facadeModuleId?.replaceAll('\\', '/').match(/\/src\/apps\/([^/]+)\//)?.[1];
+          const [, app, part] = chunk.facadeModuleId?.replaceAll('\\', '/').match(/\/src\/(?:apps\/([^/]+)\/|(parts\/[^/.]+)\.)/) ?? [];
+          const id = app ?? part;
           // The CDN fallback runs a lazy file from another server against the core already running.
           // That is only sound if nothing outside the core is shared.
-          if (!id || apps[id] || chunk.imports.some((dep) => !core.includes(dep)) || chunk.dynamicImports.length) this.error(`${chunk.fileName} must be a single app that imports only core files`);
-          apps[id] = chunk.fileName;
+          if (!id || lazy[id] || chunk.imports.some((dep) => !core.includes(dep)) || chunk.dynamicImports.length) this.error(`${chunk.fileName} must be a single app or part that imports only core files`);
+          lazy[id] = chunk.fileName;
         }
         const styles = Object.keys(files).filter((name) => name.endsWith('.css'));
         // A stylesheet loaded later, by Vite's own helper, would not carry a hash.
@@ -81,14 +82,14 @@ export function nexoDelivery({ version, cdnBase }: DeliveryOptions): Plugin {
           extras['integrity-probe.js'] = emit('integrity-probe.js', probe);
           const fallback = (file: string) => `./${file}?origin`;
           const map = JSON.stringify({
-            // Names for src/lib/load-app.ts, which cannot know file names while they are being built.
-            imports: Object.fromEntries(Object.entries(sorted(apps)).flatMap(([id, file]) => [[`nexo-cdn/${id}`, cdnBase + file], [`nexo-origin/${id}`, fallback(file)]])),
+            // Names for src/lib/load-module.ts, which cannot know file names while they are being built.
+            imports: Object.fromEntries(Object.entries(sorted(lazy)).flatMap(([id, file]) => [[`nexo-cdn/${id}`, cdnBase + file], [`nexo-origin/${id}`, fallback(file)]])),
             // A lazy file from this server, inside a page running from the CDN, uses that page's core.
-            scopes: Object.fromEntries(Object.values(sorted(apps)).map((file) => [fallback(file), Object.fromEntries(core.map((c) => [`./${c}`, cdnBase + c]))])),
-            // Checked for every module imported directly. Links need the hash themselves: see load-app.ts.
+            scopes: Object.fromEntries(Object.values(sorted(lazy)).map((file) => [fallback(file), Object.fromEntries(core.map((c) => [`./${c}`, cdnBase + c]))])),
+            // Checked for every module imported directly. Links need the hash themselves: see load-module.ts.
             integrity: Object.fromEntries([
               ...js.flatMap((file) => [[cdnBase + file, files[file]!.integrity], [`./${file}`, files[file]!.integrity]]),
-              ...Object.values(sorted(apps)).map((file) => [fallback(file), files[file]!.integrity]),
+              ...Object.values(sorted(lazy)).map((file) => [fallback(file), files[file]!.integrity]),
               ['./integrity-probe.js', integrity('not the probe')],
             ]),
           });

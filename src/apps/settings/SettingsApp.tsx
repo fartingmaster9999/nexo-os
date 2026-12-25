@@ -6,9 +6,9 @@ import { basename } from '@/fs/path';
 import { assetOrigin, savingData } from '@/lib/delivery';
 import { MAX_VERSIONS } from '@/fs/vfs';
 import { formatBytes } from '@/lib/format';
-import { performAloud } from '@/shell/actions';
+import { performAloud } from '@/shell/perform';
 import { SHORTCUTS } from '@/shell/shortcuts';
-import { exportHome, importHome } from '@/system/backup';
+import { loadPart } from '@/lib/parts';
 import { downloadBytes } from '@/system/file-actions';
 import { vfs } from '@/system/filesystem';
 import { notify } from '@/system/notifications';
@@ -179,12 +179,12 @@ function StoragePane() {
     setNote(granted ? '' : 'Your browser declined. It usually agrees once you use NexoOS often, bookmark it or install it.');
   };
   const backup = async () => {
-    try { downloadBytes(`nexo-os-backup-${new Date().toLocaleDateString('en-CA')}.json`, await exportHome(vfs()), 'application/json'); } catch (e) { notify({ title: 'Backup failed', body: errorText(e), tone: 'error', appId: 'settings' }); }
+    try { downloadBytes(`nexo-os-backup-${new Date().toLocaleDateString('en-CA')}.json`, await (await loadPart('backup')).exportHome(vfs()), 'application/json'); } catch (e) { notify({ title: 'Backup failed', body: errorText(e), tone: 'error', appId: 'settings' }); }
   };
   const restore = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const { added, renamed } = await importHome(vfs(), await file.text());
+      const { added, renamed } = await (await loadPart('backup')).importHome(vfs(), await file.text());
       notify({ title: 'Backup restored', body: `${added} files added${renamed ? `, ${renamed} under a new name because a different version was already here` : ''}.`, appId: 'settings' });
     } catch (e) { notify({ title: 'Could not restore', body: errorText(e), tone: 'error', appId: 'settings' }); }
   };

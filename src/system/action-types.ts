@@ -2,6 +2,9 @@ import type { ComponentType } from 'react';
 import type { Source } from './activity';
 import type { Step } from './undo';
 
+/** The most that one plan or routine may hold. */
+export const MAX_STEPS = 20;
+
 export type Value = string | number | boolean;
 export type Values = Record<string, Value | undefined>;
 

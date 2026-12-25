@@ -16,7 +16,7 @@ export const APPS: readonly AppManifest[] = [
   },
   {
     id: 'terminal', name: 'Terminal', description: 'Simulated shell for your files', keywords: ['shell', 'console', 'command', 'bash'],
-    icon: icons.TerminalIcon, size: { width: 760, height: 480 }, minSize: { width: 340, height: 220 },
+    icon: icons.TerminalIcon, size: { width: 760, height: 480 }, minSize: { width: 340, height: 220 }, needs: ['actions'],
     load: () => import('./terminal/TerminalApp'),
   },
   {
@@ -57,7 +57,7 @@ export const APPS: readonly AppManifest[] = [
   },
   {
     id: 'nexo-ai', name: 'Nexo AI', description: 'Say what you want done on this desktop', keywords: ['assistant', 'automate', 'routine', 'command'],
-    icon: icons.NexoAiIcon, size: { width: 640, height: 600 }, minSize: { width: 340, height: 360 }, singleton: true,
+    icon: icons.NexoAiIcon, size: { width: 640, height: 600 }, minSize: { width: 340, height: 360 }, singleton: true, needs: ['actions'],
     load: () => import('./nexo-ai/NexoAiApp'),
   },
   {

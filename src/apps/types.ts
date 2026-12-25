@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { PartName } from '@/lib/parts';
 import type { AppArgs } from '@/wm/core';
 import type { Size } from '@/wm/geometry';
 
@@ -23,6 +24,8 @@ export interface AppManifest {
   hidden?: boolean;
   /** File kinds this app opens, as MIME types or prefixes ending in "/". First match wins. */
   opens?: string[];
+  /** Parts of the desktop, from src/lib/parts.ts, that have to be loaded before this app is shown. */
+  needs?: PartName[];
   /** Code-split entry point. Vite gives each one its own content-hashed bundle. */
   load: () => Promise<{ default: ComponentType<AppProps> }>;
 }

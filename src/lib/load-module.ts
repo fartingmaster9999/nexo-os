@@ -1,10 +1,8 @@
-import type { AppManifest } from '@/apps/types';
-
 const TIMEOUT = 8000;
 /** After one failure, stop asking the CDN: the rest of this visit uses the page's own server. */
 let cdnFailed = false;
 
-/** Where the CDN build keeps an app's code, if this page is running from the CDN. */
+/** Where the CDN build keeps the code of an app or a part, if this page is running from the CDN. */
 function cdnUrl(id: string): string | null {
   try {
     const url = import.meta.resolve(`nexo-cdn/${id}`); // listed in the CDN build's import map only
@@ -42,11 +40,11 @@ const preload = (url: string, integrity: string): Promise<boolean> => new Promis
 });
 
 /**
- * Load an app's code. If the CDN has failed since startup, the same file comes from the page's own
+ * Load the code of an app, or of a part of the desktop. If the CDN has failed since startup, the same file comes from the page's own
  * server. The import map connects that copy to the shared modules already running, so there is still
  * only one of everything. A late reply from the CDN is ignored, never run.
  */
-export async function loadApp({ id, name, load }: Pick<AppManifest, 'id' | 'name' | 'load'>): ReturnType<AppManifest['load']> {
+export async function loadModule<T>(id: string, name: string, load: () => Promise<T>): Promise<T> {
   const url = cdnUrl(id);
   if (!url) return load();
   const integrity = hashOf(url);

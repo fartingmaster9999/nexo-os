@@ -20,7 +20,7 @@ import { FileIcon } from '@/ui/FileIcon';
 
 const MAX_TEXT = 200_000;
 
-export function QuickLookLayer() {
+export function QuickLookWindows() {
   const { look, history } = useQuickLook();
   return <>{look && <QuickLook {...look} />}{history && <HistoryDialog key={history} path={history} />}</>;
 }

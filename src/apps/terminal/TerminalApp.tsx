@@ -9,7 +9,7 @@ import { HOME, displayPath } from '@/fs/path';
 import { hasDraggedPaths, readDraggedPaths } from '@/system/drag';
 import { vfs } from '@/system/filesystem';
 import { launch, openPath } from '@/system/launch';
-import { actionCatalog, perform } from '@/shell/actions';
+import { part } from '@/lib/parts';
 import { storage, useSettings } from '@/system/settings';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { ACCENTS } from '@/theme/accents';
@@ -69,7 +69,7 @@ export default function TerminalApp({ args }: AppProps) {
           const app = APPS.find((a) => a.id === name.toLowerCase() || a.name.toLowerCase() === name.toLowerCase());
           return Boolean(app && launch(app.id));
         },
-        desktop: { actions: actionCatalog, perform: (name, values) => perform(name, values, 'terminal') },
+        desktop: { actions: () => part('actions').actionCatalog(), perform: (name, values) => part('actions').perform(name, values, 'terminal') },
       });
       running = null;
       if (disposed) return;

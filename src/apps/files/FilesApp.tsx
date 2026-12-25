@@ -15,7 +15,7 @@ import { showHistory, showQuickLook } from '@/system/quick-look';
 import { useSettings } from '@/system/settings';
 import { useUndo } from '@/system/undo';
 import { HeaderBar, useWindow } from '@/system/window-api';
-import { Preview } from '@/shell/QuickLook';
+import { Part } from '@/ui/Part';
 import { FileIcon } from '@/ui/FileIcon';
 import { Button, EmptyState, IconButton, Spinner } from '@/ui/controls';
 import { cx } from '@/ui/cx';
@@ -366,7 +366,7 @@ function Details({ entry, count, bytes }: { entry?: FsEntry; count: number; byte
   return (
     <aside aria-label="Details" className="flex w-60 shrink-0 flex-col border-l border-line bg-raised/60">
       {!entry ? <p className="m-auto p-5 text-center text-dim">{count ? `${count} selected, ${formatBytes(bytes)}` : 'Select a file to see what is in it'}</p> : <>
-        <div className="relative h-52 shrink-0 overflow-hidden border-b border-line text-[0.7rem] [&_*]:!max-w-full"><Preview key={entry.id} entry={entry} /></div>
+        <div className="relative h-52 shrink-0 overflow-hidden border-b border-line text-[0.7rem] [&_*]:!max-w-full"><Part name="look">{({ Preview }) => <Preview key={entry.id} entry={entry} />}</Part></div>
         <div className="min-h-0 overflow-auto p-4">
           <h2 className="mb-3 text-base font-semibold break-words">{entry.name}</h2>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">{facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-dim">{k}</dt><dd className="selectable text-right break-words">{v}</dd></div>)}</dl>

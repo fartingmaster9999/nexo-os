@@ -124,8 +124,11 @@ for (const [how, fault] of [['fails', 'abort'], ['serves altered code', 'tamper'
   test(`after starting, a CDN that ${how} does not stop an app from opening`, async ({ page }) => {
     if (fault === 'hang') await page.clock.install();
     const boots = await countBoots(page);
+    const idle = page.waitForResponse(/\/popups-/, { timeout: 15_000 });
     await page.goto(ORIGIN);
     await expect(dock(page)).toBeVisible();
+    // The last of what is fetched while the desktop is idle, so that only the app is left to ask for.
+    await (await idle).finished();
     let asked = 0;
     await page.route((url) => url.href.startsWith(CDN), (route) => {
       asked++;
@@ -150,6 +153,25 @@ for (const [how, fault] of [['fails', 'abort'], ['serves altered code', 'tamper'
     expect(core.filter((u) => u.startsWith(ORIGIN))).toEqual([]);
   });
 }
+
+test('parts of the desktop come from its own server if the CDN fails after starting', async ({ page }) => {
+  const boots = await countBoots(page);
+  await page.route((url) => url.href.startsWith(CDN) && /\/(actions|look|popups|backup)-/.test(url.pathname), (route) => route.abort());
+  await page.goto(ORIGIN);
+  await expect(dock(page)).toBeVisible();
+  await page.getByRole('button', { name: /^Quick settings/ }).click();
+  const night = page.getByRole('dialog', { name: 'Quick settings' }).getByRole('button', { name: /^Night light/ });
+  await night.click();
+  // They act on the desktop that is running, and are not a second copy of it.
+  await expect(night).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.mix-blend-multiply')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+Space');
+  await page.keyboard.type('turn off night light');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.mix-blend-multiply')).toHaveCount(0);
+  expect(await boots()).toEqual({ roots: 1, starts: 1 });
+});
 
 test('CDN and own server both failing is reported, even without the status line', async ({ page }) => {
   const errors = collect(page);

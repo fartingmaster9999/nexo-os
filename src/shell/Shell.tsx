@@ -11,7 +11,7 @@ import { DesktopSurface, Wallpaper } from './Desktop';
 import { Dock } from './Dock';
 import { Overview } from './Overview';
 import { SnapPreview, Snackbar, SuspendScreen, Switcher, Toasts } from './Overlays';
-import { QuickLookLayer } from './QuickLook';
+import { QuickLookLayer } from './QuickLookLayer';
 import { SnapAssist } from './SnapAssist';
 import { startShortcuts } from './shortcuts';
 import { TopPanel } from './TopPanel';

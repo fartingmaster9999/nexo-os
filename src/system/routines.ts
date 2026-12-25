@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { MAX_STEPS } from './action-types';
 import type { ActionRef } from './notifications';
 import { isSaved, type SavedWindow } from './session';
 import { storage } from './settings';
@@ -15,7 +16,6 @@ export interface Routine {
 }
 
 const KEY = 'nexo.routines';
-export const MAX_STEPS = 20;
 const MAX_ROUTINES = 50;
 
 const isStep = (step: unknown): step is ActionRef =>
