@@ -26,10 +26,17 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
   const area = useWm((s) => s.area);
   const input = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(0);
-  const results = useSearch(query);
+  const { results, searching } = useSearch(query);
+  /** Enter came before there was anything to run. */
+  const entered = useRef(false);
 
   useEffect(() => input.current?.focus(), [mode]);
-  useEffect(() => setSelected(0), [query]);
+  useEffect(() => { setSelected(0); entered.current = false; }, [query]);
+  useEffect(() => {
+    if (searching || !entered.current) return;
+    entered.current = false;
+    results[0]?.run();
+  }, [searching, results]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -38,7 +45,8 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
       else shell.closeOverview();
     } else if (query && e.key === 'Enter' && e.target === input.current) {
       e.preventDefault();
-      results[selected]?.run();
+      if (results[selected]) results[selected].run();
+      else entered.current = searching;
     } else if (query && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && results.length) {
       e.preventDefault();
       setSelected((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
@@ -55,7 +63,7 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
             role="combobox" aria-expanded={Boolean(query)} aria-controls="search-results" aria-activedescendant={query && results.length ? `result-${selected}` : undefined}
             data-quiet-focus className="w-full bg-transparent text-base outline-none placeholder:text-dim" />
         </label>
-        {query ? <Results items={results} selected={selected} query={query} /> : (
+        {query ? <Results items={results} selected={selected} query={query} searching={searching} /> : (
           <>
             <WorkspaceStrip />
             {mode === 'apps' ? <AppGrid /> : <WindowTargets />}
@@ -70,24 +78,27 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
 
 interface Result { key: string; title: string; detail: string; icon: React.ReactNode; run: () => void }
 
-function useSearch(query: string): Result[] {
-  const [files, setFiles] = useState<FsEntry[]>([]);
+function useSearch(query: string): { results: Result[]; searching: boolean } {
+  const q = query.trim().toLowerCase();
+  const [found, setFound] = useState<{ q: string; files: FsEntry[] }>({ q: '', files: [] });
   useEffect(() => {
     let stale = false;
-    const q = query.trim();
-    if (!q) setFiles([]);
-    else vfs().search(q, undefined, 8).then((hits) => { if (!stale) setFiles(hits); }, () => undefined);
+    const done = (files: FsEntry[]) => { if (!stale) setFound({ q, files }); };
+    if (!q) done([]);
+    else vfs().search(q, undefined, 8).then(done, () => done([]));
     return () => { stale = true; };
-  }, [query]);
-  return useMemo(() => [
-    ...searchApps(query).map((app): Result => ({ key: app.id, title: app.name, detail: app.description, icon: <app.icon size={32} />, run: () => void launch(app.id) })),
-    ...files.map((f): Result => ({ key: f.path, title: f.name, detail: displayPath(dirname(f.path)), icon: <FileIcon entry={f} size={32} />, run: () => { shell.closeOverview(); void openPath(f.path); } })),
-  ], [query, files]);
+  }, [q]);
+  const results = useMemo(() => [
+    ...searchApps(q).map((app): Result => ({ key: app.id, title: app.name, detail: app.description, icon: <app.icon size={32} />, run: () => void launch(app.id) })),
+    // Until the search for this text finishes, keep what still matches from the last one.
+    ...found.files.filter((f) => f.name.toLowerCase().includes(q)).map((f): Result => ({ key: f.path, title: f.name, detail: displayPath(dirname(f.path)), icon: <FileIcon entry={f} size={32} />, run: () => { shell.closeOverview(); void openPath(f.path); } })),
+  ], [q, found]);
+  return { results, searching: found.q !== q };
 }
 
-function Results({ items, selected, query }: { items: Result[]; selected: number; query: string }) {
+function Results({ items, selected, query, searching }: { items: Result[]; selected: number; query: string; searching: boolean }) {
   useEffect(() => { document.getElementById(`result-${selected}`)?.scrollIntoView({ block: 'nearest' }); }, [selected]);
-  if (!items.length) return <p role="status" className="mt-14 text-base text-dim">Nothing matches “{query}”</p>;
+  if (!items.length) return searching ? null : <p role="status" className="mt-14 text-base text-dim">Nothing matches “{query}”</p>;
   return (
     <ul id="search-results" role="listbox" aria-label="Results" className="pointer-events-auto mt-5 grid w-[min(34rem,calc(100%-2rem))] animate-rise gap-0.5 overflow-auto pb-6">
       {items.map((r, i) => (

@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
 
 test('move, resize, maximize, restore, minimize and close', async ({ os, page }) => {
@@ -112,6 +113,57 @@ test('launcher searches apps and files, entirely by keyboard', async ({ os, page
   await expect(os.window('monitor').getByRole('table')).toContainText('Text Editor');
 });
 
+/** Holds back every read of the filesystem until the returned function is called. */
+async function holdFiles(page: Page) {
+  const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((resolve) => {
+    const open = indexedDB.open('nexo-os-fs');
+    open.onsuccess = () => {
+      // Other transactions wait for a readwrite one, and this one lives as long as it keeps asking.
+      const store = open.result.transaction('nodes', 'readwrite').objectStore('nodes');
+      let held = true;
+      const ask = () => { store.count().onsuccess = () => { if (held) ask(); else open.result.close(); }; };
+      ask();
+      resolve({ now: () => { held = false; } });
+    };
+  }));
+  return () => release.evaluate((r) => r.now());
+}
+
+test('Enter in the launcher only runs what matches the text typed so far', async ({ os, page }) => {
+  const options = page.getByRole('option');
+  await page.getByRole('button', { name: 'Activities' }).click();
+  await page.keyboard.type('w');
+  await expect(options.filter({ hasText: 'Welcome.md' })).toBeVisible();
+  await expect(options.filter({ hasText: 'Downloads' })).toBeVisible();
+
+  // What still matches stays in the list while the next search runs, and only that can be run.
+  let release = await holdFiles(page);
+  await page.keyboard.type('elc');
+  await expect(options.filter({ hasText: 'Welcome.md' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await release();
+  await expect(os.window('editor').getByRole('textbox')).toHaveValue(/Welcome to NexoOS/);
+  await expect(os.window('files')).toHaveCount(0);
+
+  // With nothing to run yet, Enter waits for the search, unless the text changes first.
+  await page.getByRole('button', { name: 'Activities' }).click();
+  release = await holdFiles(page);
+  await page.keyboard.type('pict');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Backspace');
+  await expect(page.getByText('Nothing matches')).toHaveCount(0);
+  await release();
+  await expect(options).toHaveText([/Pictures/]);
+  await expect(os.window('files')).toHaveCount(0);
+  release = await holdFiles(page);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('downl');
+  await page.keyboard.press('Enter');
+  await expect(options).toHaveCount(0);
+  await release();
+  await expect(os.window('files')).toHaveAttribute('aria-label', 'Downloads');
+});
+
 test('windows and workspace come back after a reload', async ({ os, page }) => {
   const w = await os.launch('Files', 'files');
   await w.getByRole('option', { name: 'Documents' }).dblclick();
@@ -137,4 +189,59 @@ test('moving, resizing and maximizing leave the keyboard where it was', async ({
   await expect(w.locator('.xterm-helper-textarea')).toBeFocused();
   await w.getByRole('button', { name: 'Maximize' }).click();
   await expect(w.locator('.xterm-helper-textarea')).toBeFocused();
+});
+
+for (const [name, app, minimized] of [['Terminal', 'terminal', false], ['Notes', 'notes', true]] as const) {
+  test(`${name} takes the keyboard when first used after a reload${minimized ? ' that found it minimized' : ''}`, async ({ os, page }) => {
+    const w = await os.launch(name, app);
+    const text = w.locator('textarea');
+    await expect(text).toBeFocused();
+    if (minimized) await w.getByRole('button', { name: 'Minimize' }).click();
+    await os.launch('Calculator', 'calculator');
+    await page.evaluate(() => document.fonts.ready.then(() => undefined)); // Firefox reports a download cut short as an error
+    await page.reload();
+    await os.ready();
+    await expect(text).toBeAttached();
+    await os.dock(name).click();
+    await expect(text).toBeFocused();
+  });
+}
+
+for (const [name, app, chunk] of [['Notes', 'notes', 'NotesApp'], ['Text Editor', 'editor', 'EditorApp']] as const) {
+  test(`${name} leaves the keyboard alone when it loads behind another window`, async ({ os, page }) => {
+    const w = await os.launch(name, app);
+    const text = w.locator('textarea');
+    await expect(text).toBeFocused();
+    const calc = await os.launch('Calculator', 'calculator');
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    // Load it last, once Calculator already has the keyboard.
+    let load = () => {};
+    const turn = new Promise<void>((resolve) => { load = resolve; });
+    await page.route((url) => url.pathname.includes(chunk), async (route) => { await turn; await route.continue(); });
+    await page.reload();
+    await os.ready();
+    await page.keyboard.type('4');
+    await expect(calc.getByRole('status', { name: 'Display' })).toHaveText('4');
+    load();
+    await expect(text).toBeVisible();
+    await page.keyboard.type('2');
+    await expect(calc.getByRole('status', { name: 'Display' })).toHaveText('42');
+    await os.dock(name).click();
+    await expect(text).toBeFocused();
+  });
+}
+
+test('shortcuts work from the moment the desktop appears', async ({ os, page }) => {
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('nav[aria-label="Dock"]')) return;
+      observer.disconnect();
+      dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true }));
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.reload();
+  await os.ready();
+  await expect(page.getByRole('dialog', { name: 'Activities' })).toBeVisible();
 });

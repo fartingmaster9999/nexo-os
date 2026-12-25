@@ -92,6 +92,7 @@ export default function NotesApp({ args }: AppProps) {
 }
 
 function NoteEditor({ entry }: { entry: FsEntry }) {
+  const { focused } = useWindow();
   const [text, setText] = useState<string | null>(null);
   const [status, setStatus] = useState<'saved' | 'pending' | string>('saved');
   const disk = useRef('');
@@ -138,7 +139,7 @@ function NoteEditor({ entry }: { entry: FsEntry }) {
   if (text === null) return <div className="flex-1" />;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="Note text" placeholder="The first line becomes the title" data-quiet-focus
+      <textarea autoFocus={focused} value={text} onChange={(e) => setText(e.target.value)} aria-label="Note text" placeholder="The first line becomes the title" data-quiet-focus
         className="min-h-0 flex-1 resize-none bg-transparent px-7 py-6 font-body text-[0.95rem] leading-[1.7] outline-none" />
       <footer role="status" className={cx('px-7 pb-2 text-xs', status === 'saved' || status === 'pending' ? 'text-faint' : 'text-danger')}>{status === 'saved' ? 'Saved' : status === 'pending' ? 'Saving…' : status}</footer>
     </div>

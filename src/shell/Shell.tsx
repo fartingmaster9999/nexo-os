@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { startSettings, useSettings } from '@/system/settings';
 import { isRestarting } from '@/system/erase';
 import { startSessionSaver } from '@/system/session';
@@ -36,8 +36,10 @@ export function syncArea(): void {
 
 export function Shell() {
   const nightLight = useSettings((s) => s.nightLight);
+  // Before the desktop is drawn, so the first key press already counts.
+  useLayoutEffect(startShortcuts, []);
   useEffect(() => {
-    const stops = [startSettings(), startSessionSaver(), startShortcuts(), useSettings.subscribe(syncArea)];
+    const stops = [startSettings(), startSessionSaver(), useSettings.subscribe(syncArea)];
     addEventListener('resize', syncArea);
     const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards() && !isRestarting()) e.preventDefault(); };
     addEventListener('beforeunload', warn);
