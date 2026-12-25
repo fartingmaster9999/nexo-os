@@ -121,6 +121,27 @@ export const ViewerIcon = make('Viewer', <>
   <circle cx="42" cy="24" r="4.5" fill="#ffd875" /><path d="m10 45 13-16 10 11 6-6 15 14.5a2.5 2.5 0 0 1-2 .5H12.500a2.5 2.5 0 0 1-2.5-2.500z" fill="#5cb0ff" />
 </>);
 
+export const ClockIcon = make('Clock', <>
+  <circle cx="32" cy="34" r="27" fill="#05070b" /><circle cx="32" cy="31.5" r="27" fill={g('slate')} /><circle cx="32" cy="31.5" r="22" fill={g('paper')} />
+  <path d="M32 13v4M32 46v4M13.5 31.5h4M46.5 31.5h4" stroke="#8a97ad" strokeWidth="3" strokeLinecap="round" />
+  <path d="M32 31.5V20M32 31.5l8.5 5" stroke="#10151d" strokeWidth="4" strokeLinecap="round" />
+  <path d="m32 31.5-9 11" stroke="#2589ff" strokeWidth="2.4" strokeLinecap="round" /><circle cx="32" cy="31.5" r="3" fill="#2589ff" />
+</>);
+
+export const SketchIcon = make('Sketch', <>
+  <path d="M32 6c16 0 27 10 27 23 0 9-7 13-14 13h-5c-4 0-5 3-3 6 2 4 0 10-6 10C16 58 5 47 5 32S16 6 32 6z" fill="#97a3b8" />
+  <path d="M32 4c16 0 27 10 27 23 0 9-7 13-14 13h-5c-4 0-5 3-3 6 2 4 0 9-6 9C16 55 5 45 5 30S16 4 32 4z" fill={g('paper')} />
+  <circle cx="19" cy="22" r="5" fill="#2589ff" /><circle cx="32" cy="15" r="5" fill="#ffb84d" /><circle cx="45" cy="21" r="5" fill="#ff7a6b" /><circle cx="16" cy="36" r="5" fill="#3fcf8e" />
+  <path d="m27 44 24-26a4 4 0 0 1 6 5.5L33 50l-9 4z" fill={g('blueDeep')} /><path d="m27 44 6 6-9 4z" fill="#ffd875" />
+</>);
+
+export const GuideIcon = make('Guide', <>
+  <path d="M32 16C25 10 15 9 6 11v41c9-2 19-1 26 5 7-6 17-7 26-5V11c-9-2-19-1-26 5z" fill="#0a3f94" />
+  <path d="M32 14C25 8 15 7 6 9v40c9-2 19-1 26 5z" fill={g('paper')} /><path d="M32 14c7-6 17-7 26-5v40c-9-2-19-1-26 5z" fill={g('blue')} />
+  <path d="M12 20c5-.5 10 .5 14 3M12 29c5-.5 10 .5 14 3M12 38c5-.5 10 .5 14 3" fill="none" stroke="#8a97ad" strokeWidth="2.8" strokeLinecap="round" />
+  <path d="m45 20 2.6 7 7 2.6-7 2.6-2.6 7-2.6-7-7-2.6 7-2.6z" fill="#fff" />
+</>);
+
 export const TrashIcon = make('Trash', <>
   <path d="M14 18h36l-3.2 37a5 5 0 0 1-5 4.500H22.200a5 5 0 0 1-5-4.500z" fill={g('slate')} />
   <path d="M24 27l1.3 24M32 27v24M40 27l-1.3 24" stroke="#8c98ac" strokeWidth="2.8" strokeLinecap="round" opacity=".6" />

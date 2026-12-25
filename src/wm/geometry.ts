@@ -13,10 +13,14 @@ const KEEP_VISIBLE = 96;
 
 export const clamp = (n: number, min: number, max: number): number => Math.min(Math.max(n, min), Math.max(min, max));
 
+/** Where the lines between tiled windows run, as fractions of the work area. */
+export interface Split { x: number; y: number }
+export const EVEN: Split = { x: 0.5, y: 0.5 };
+
 /** Pixel rect for a snap zone. Derived on demand, so snapped windows follow viewport resizes. */
-export function snapRect(zone: SnapZone, area: Rect): Rect {
-  const halfW = Math.round(area.width / 2);
-  const halfH = Math.round(area.height / 2);
+export function snapRect(zone: SnapZone, area: Rect, split: Split = EVEN): Rect {
+  const halfW = Math.round(area.width * split.x);
+  const halfH = Math.round(area.height * split.y);
   const right = zone.endsWith('right');
   const left = zone.endsWith('left');
   const bottom = zone.startsWith('bottom');
@@ -28,6 +32,22 @@ export function snapRect(zone: SnapZone, area: Rect): Rect {
     height: !quarter ? area.height : bottom ? area.height - halfH : halfH,
   };
 }
+
+/** The dividing lines an edge of a tiled window lies on. Dragging it moves those instead of the window. */
+export function sharedEdges(zone: SnapZone, edge: ResizeEdge): { x: boolean; y: boolean } {
+  return {
+    x: (zone.endsWith('left') && edge.includes('e')) || (zone.endsWith('right') && edge.includes('w')),
+    y: (zone.startsWith('top') && edge.includes('s')) || (zone.startsWith('bottom') && edge.includes('n')),
+  };
+}
+
+/** The free half beside a window that fills the other one. */
+export const oppositeHalf = (zone: SnapZone | null): 'left' | 'right' | null =>
+  zone === 'left' ? 'right' : zone === 'right' ? 'left' : null;
+
+/** Zones for tiling this many windows at once: whole, halves, one half and two quarters, or quarters. */
+export const tileZones = (count: number): SnapZone[] =>
+  count <= 1 ? ['maximized'] : count === 2 ? ['left', 'right'] : count === 3 ? ['left', 'top-right', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
 /** Which zone, if any, a title-bar drag at `point` should offer. */
 export function snapZoneAt(point: Point, area: Rect): SnapZone | null {

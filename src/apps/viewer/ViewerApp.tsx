@@ -50,6 +50,7 @@ export default function ViewerApp({ args }: AppProps) {
         <IconButton label="Zoom in" icon={ZoomIn} onClick={() => setZoom((z) => Math.min(8, (z ?? 1) * 1.25))} />
         <IconButton label="Picture menu" icon={Menu} {...menuButton(() => [
           { label: 'Set as wallpaper', run: () => updateSettings({ wallpaper: `file:${path}` }) },
+          !path.endsWith('.svg') && { label: 'Draw on a copy', run: () => void launch('sketch', { path }) },
           { label: 'Show in Files', run: () => void launch('files', { path: dirname(path) }) },
           { label: 'Download to computer', run: () => void downloadEntry(path) },
         ])} />

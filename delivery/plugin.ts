@@ -105,7 +105,7 @@ ${core.slice(1).map((file) => `    <link rel="modulepreload" crossorigin href=".
         }
 
         const policy = pagePolicy(cdnBase, hashes);
-        const rules = headerRules(cdnBase, policy);
+        const rules = headerRules(cdnBase, policy, Object.keys(files).sort());
         html = html
           .replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`)
           .replace('</head>', () => `  ${tags}\n  </head>`);

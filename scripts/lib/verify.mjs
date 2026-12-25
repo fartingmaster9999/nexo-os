@@ -39,7 +39,7 @@ export function verifyDist({ dist, publicDir, version, cdnBase }) {
   const html = text('index.html');
   expect(html.includes(`<meta name="nexo-release" content="${release.id}" />`) && text('sw.js').includes(`"id":"${release.id}"`), 'index.html and sw.js are not from the same build');
   const policy = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1];
-  const rules = JSON.stringify(headerRules(cdnBase, policy));
+  const rules = JSON.stringify(headerRules(cdnBase, policy, Object.keys(release.files).sort()));
   expect(policy && JSON.stringify(release.headers) === rules && text('_headers') === toHeadersFile(JSON.parse(rules)), 'The security policy in index.html does not match the headers');
   // The page and its loader may name one other place: the pinned CDN folder.
   const origin = cdnBase && new URL(cdnBase).origin;

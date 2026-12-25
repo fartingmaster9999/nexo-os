@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from 'react';
 import { startSettings, useSettings } from '@/system/settings';
 import { isRestarting } from '@/system/erase';
 import { startSessionSaver } from '@/system/session';
+import { startTimers } from '@/system/timers';
 import { IconDefs } from '@/ui/app-icons';
 import { DialogLayer, SHELL_SCOPE } from '@/ui/dialog';
 import { MenuLayer } from '@/ui/menu';
@@ -9,7 +10,9 @@ import { wmActions } from '@/wm/store';
 import { DesktopSurface, Wallpaper } from './Desktop';
 import { Dock } from './Dock';
 import { Overview } from './Overview';
-import { SnapPreview, SuspendScreen, Switcher, Toasts } from './Overlays';
+import { SnapPreview, Snackbar, SuspendScreen, Switcher, Toasts } from './Overlays';
+import { QuickLookLayer } from './QuickLook';
+import { SnapAssist } from './SnapAssist';
 import { startShortcuts } from './shortcuts';
 import { TopPanel } from './TopPanel';
 import { WindowLayer } from './WindowLayer';
@@ -32,6 +35,7 @@ export function syncArea(): void {
   const s = useSettings.getState();
   const { area, compact } = workArea(innerWidth, innerHeight, { position: s.dockPosition, icon: s.dockIconSize, autohide: s.dockAutohide });
   wmActions.setArea(area, compact);
+  document.documentElement.style.setProperty('--dock-b', `${Math.max(0, innerHeight - area.y - area.height)}px`);
 }
 
 export function Shell() {
@@ -39,7 +43,7 @@ export function Shell() {
   // Before the desktop is drawn, so the first key press already counts.
   useLayoutEffect(startShortcuts, []);
   useEffect(() => {
-    const stops = [startSettings(), startSessionSaver(), useSettings.subscribe(syncArea)];
+    const stops = [startSettings(), startSessionSaver(), startTimers(), useSettings.subscribe(syncArea)];
     addEventListener('resize', syncArea);
     const warn = (e: BeforeUnloadEvent) => { if (wmActions.hasGuards() && !isRestarting()) e.preventDefault(); };
     addEventListener('beforeunload', warn);
@@ -65,10 +69,13 @@ export function Shell() {
       <SnapPreview />
       <Overview />
       <WindowLayer />
+      <SnapAssist />
       <Dock />
       <TopPanel />
       <Toasts />
+      <Snackbar />
       <Switcher />
+      <QuickLookLayer />
       <DialogLayer scope={SHELL_SCOPE} />
       <MenuLayer />
       {nightLight && <div aria-hidden className="pointer-events-none fixed inset-0 z-[120] bg-[#ff8a1f] opacity-24 mix-blend-multiply" />}

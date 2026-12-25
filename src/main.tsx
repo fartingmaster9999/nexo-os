@@ -4,7 +4,6 @@ import { startDelivery } from '@/lib/delivery';
 import { Shell, syncArea } from '@/shell/Shell';
 import { restart } from '@/system/erase';
 import { mountFilesystem, vfs } from '@/system/filesystem';
-import { launch } from '@/system/launch';
 import { notify } from '@/system/notifications';
 import { restoreSession } from '@/system/session';
 import { storage } from '@/system/settings';
@@ -22,7 +21,7 @@ async function boot(): Promise<void> {
   setTimeout(() => document.getElementById('boot')?.remove(), 400);
 
   if (firstRun && !restored) {
-    notify({ title: 'Welcome to NexoOS', body: `${matchMedia('(pointer: coarse)').matches ? 'Tap the logo in the corner' : 'Press Ctrl+Space'} for Activities, or start with the guide on your desktop.`, action: { label: 'Open the guide', run: () => launch('editor', { path: '/home/nexo/Desktop/Welcome.md' }) } });
+    notify({ title: 'Welcome to NexoOS', body: `${matchMedia('(pointer: coarse)').matches ? 'Tap the logo in the corner' : 'Press Ctrl+Space'} for Activities, or let the guide show you around.`, action: { label: 'Show me around', do: ['system.guide'] } });
   }
   if (!persistent) {
     notify({ title: 'Files will not be saved', body: 'This browser is blocking storage, so everything disappears when the tab closes.', tone: 'error' });

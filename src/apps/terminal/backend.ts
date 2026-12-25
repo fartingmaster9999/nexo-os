@@ -21,6 +21,14 @@ export interface ShellIo {
   exit(): void;
   openPath(path: string): void;
   launch(app: string): boolean;
+  /**
+   * What the desktop lets a shell do besides files. Each request is checked by the desktop, and
+   * anything that cannot be undone still asks the person at the screen. Absent when there is none.
+   */
+  desktop?: {
+    actions(): { name: string; description: string; input_schema: { required: string[]; properties: Record<string, { type: string; description: string; enum?: string[] }> } }[];
+    perform(name: string, args: Record<string, string | number | boolean>): Promise<{ ok: boolean; text: string }>;
+  };
   columns: number;
   signal: AbortSignal;
 }

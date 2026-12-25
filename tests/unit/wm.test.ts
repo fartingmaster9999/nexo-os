@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as wm from '@/wm/core';
-import { keepReachable, overviewLayout, placeWindow, resizeRect, snapRect, snapZoneAt } from '@/wm/geometry';
+import { keepReachable, overviewLayout, placeWindow, resizeRect, sharedEdges, snapRect, snapZoneAt } from '@/wm/geometry';
 
 const area = { x: 64, y: 32, width: 1200, height: 700 };
 const base = { ...wm.initialWm, area };
@@ -113,5 +113,55 @@ describe('window manager', () => {
     expect(s.windows.a!.rect).toEqual(floating);
     s = wm.setArea(s, { x: 64, y: 32, width: 700, height: 500 }, false);
     expect(s.windows.a!.rect.x).toBeLessThan(764);
+  });
+});
+
+describe('tiling together', () => {
+  const pair = () => wm.setSnap(wm.setSnap(open(open(base, 'a'), 'b'), 'a', 'left'), 'b', 'right');
+  const rect = (s: wm.WmState, id: string) => wm.effectiveRect(s, s.windows[id]!);
+
+  it('moves the line between two windows without a gap or an overlap', () => {
+    const s = wm.setSplit(pair(), 0, { x: 0.7 });
+    expect(rect(s, 'a').width).toBe(840);
+    expect(rect(s, 'a').x + rect(s, 'a').width).toBe(rect(s, 'b').x);
+    expect(rect(s, 'b').x + rect(s, 'b').width).toBe(area.x + area.width);
+  });
+  it('stops where a window would become too small', () => {
+    expect(rect(wm.setSplit(pair(), 0, { x: 0.01 }), 'a').width).toBe(300);
+    expect(rect(wm.setSplit(pair(), 0, { x: 0.99 }), 'b').width).toBe(300);
+    const wide = { minSize: { width: 900, height: 200 } };
+    const tight = wm.setSnap(wm.setSnap(open(open(base, 'a', wide), 'b', wide), 'a', 'left'), 'b', 'right');
+    expect(wm.setSplit(tight, 0, { x: 0.8 }).splits).toEqual({}); // neither fits, so they stay even
+  });
+  it('keeps each workspace apart, and starts even again once nothing is tiled', () => {
+    const s = wm.setSplit(pair(), 0, { x: 0.7 });
+    expect(s.splits[1]).toBeUndefined();
+    const one = wm.removeWindow(s, 'a');
+    expect(one.splits[0]).toMatchObject({ x: 0.7 });
+    expect(wm.moveWindow(one, 'b', { x: 100, y: 100, width: 400, height: 300 }).splits).toEqual({});
+  });
+  it('knows which edges lie on the line', () => {
+    expect(sharedEdges('left', 'e')).toEqual({ x: true, y: false });
+    expect(sharedEdges('left', 'w')).toEqual({ x: false, y: false });
+    expect(sharedEdges('top-right', 'sw')).toEqual({ x: true, y: true });
+    expect(sharedEdges('maximized', 'e')).toEqual({ x: false, y: false });
+  });
+  it('tiles one to four windows over the whole area, the front one first', () => {
+    let s = base as wm.WmState;
+    for (const [n, front] of [[1, 'maximized'], [2, 'left'], [3, 'left'], [4, 'top-left'], [5, 'top-left']] as const) {
+      s = wm.tileAll(open(s, `w${n}`));
+      expect(s.windows[`w${n}`]!.snap, String(n)).toBe(front);
+      const covered = wm.windowsOn(s, 0).slice(-4).map((w) => rect(s, w.id)).reduce((sum, r) => sum + r.width * r.height, 0);
+      expect(covered, String(n)).toBe(area.width * area.height);
+    }
+  });
+  it('shows the desktop and brings the same windows back', () => {
+    const s = wm.minimizeWindow(open(open(open(base, 'a'), 'b'), 'c'), 'b');
+    const bare = wm.toggleDesktop(s, []);
+    expect(Object.values(bare.windows).every((w) => w.minimized)).toBe(true);
+    expect(bare.focusedId).toBeNull();
+    const back = wm.toggleDesktop(bare, ['a', 'c', 'gone']);
+    expect(Object.values(back.windows).map((w) => w.minimized)).toEqual([false, true, false]);
+    expect(back.focusedId).toBe('c');
   });
 });

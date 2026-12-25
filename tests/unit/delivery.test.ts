@@ -37,6 +37,7 @@ describe('CDN base for a release', () => {
 
 describe('security headers', () => {
   const CDN = 'https://cdn.jsdelivr.net/gh/o/r@v1.2.3/dist/';
+  const FILES = ['assets/a.js', 'assets/b.css'];
   const directives = (policy: string) => Object.fromEntries(policy.split('; ').map((d) => { const [name, ...values] = d.split(' '); return [name!, values]; }));
 
   it('allows the CDN only for scripts and styles, and only its pinned folder', () => {
@@ -54,10 +55,10 @@ describe('security headers', () => {
   it('sends frame-ancestors as a header, and the same policy as the page otherwise', () => {
     const policy = pagePolicy(CDN);
     expect(policy).not.toContain('frame-ancestors'); // browsers ignore it in a meta tag
-    for (const path of ['/', '/index.html']) expect(headersFor(headerRules(CDN, policy), path)['Content-Security-Policy']).toBe(`${policy}; frame-ancestors 'none'`);
+    for (const path of ['/', '/index.html']) expect(headersFor(headerRules(CDN, policy, FILES), path)['Content-Security-Policy']).toBe(`${policy}; frame-ancestors 'none'`);
   });
   it('sets every header, never COEP, and nothing twice', () => {
-    const rules = headerRules(CDN, pagePolicy(CDN));
+    const rules = headerRules(CDN, pagePolicy(CDN), FILES);
     const page = headersFor(rules, '/');
     expect(Object.keys(page)).toEqual(expect.arrayContaining(['Strict-Transport-Security', 'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Origin-Agent-Cluster']));
     expect(page['Strict-Transport-Security']).toBe('max-age=31536000');
@@ -68,8 +69,19 @@ describe('security headers', () => {
       expect(new Set(names).size, path).toBe(names.length);
     }
   });
+  it('lets browsers keep the files of this build, and never the answer that a file is missing', () => {
+    const rules = headerRules(null, pagePolicy(null), FILES);
+    for (const file of FILES) expect(headersFor(rules, `/${file}`)['Cache-Control']).toContain('immutable');
+    for (const path of ['/assets/', '/assets/old.js', '/assets/a.js.map']) expect(headersFor(rules, path)).not.toHaveProperty('Cache-Control');
+    // nginx has one block for the folder. Without "always" it adds the header only when the file is there.
+    const block = /location \/assets\/ \{[^}]*\}/.exec(toNginx(rules))![0];
+    expect(block).toMatch(/Cache-Control "[^"]*immutable";/);
+    expect(block).toContain('try_files $uri =404;');
+    expect(toNginx(rules)).not.toContain('a.js');
+    expect(() => headerRules(null, '', Array.from({ length: 96 }, (_, i) => `assets/${i}.js`))).toThrow('96 files');
+  });
   it('writes the same values for every host', () => {
-    const rules = headerRules(CDN, pagePolicy(CDN));
+    const rules = headerRules(CDN, pagePolicy(CDN), FILES);
     const [file, nginx] = [toHeadersFile(rules), toNginx(rules)];
     for (const value of Object.values(headersFor(rules, '/'))) { expect(file).toContain(`: ${value}\n`); expect(nginx).toContain(`"${value}" always;`); }
     expect(Math.max(...file.split('\n').map((l) => l.length))).toBeLessThan(2000); // Cloudflare's limit

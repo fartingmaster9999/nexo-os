@@ -24,4 +24,18 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-export const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+/** A length of time in words, to the two largest units: "1 hour 30 minutes". */
+export function formatSpan(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  const parts = [plural(Math.floor(s / 3600), 'hour'), plural(Math.floor((s % 3600) / 60), 'minute'), plural(s % 60, 'second')];
+  return parts.filter((p) => !p.startsWith('0 ')).slice(0, 2).join(' ');
+}
+
+/** Time left as a clock would show it: 4:05, or 1:04:05. Rounds up, so it reaches 0:00 only at the end. */
+export function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, '0');
+  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
+}
+
+export const plural = (n: number, word: string, many = `${word}s`): string => `${n.toLocaleString()} ${n === 1 ? word : many}`;

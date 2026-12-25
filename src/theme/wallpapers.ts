@@ -69,10 +69,33 @@ vec3 scene(vec2 uv, vec2 p){
 vec3 scene(vec2 uv, vec2 p){
   vec3 c=mix(vec3(.034,.041,.055),vec3(.085,.098,.125),smoothstep(-.7,.75,p.y+p.x*.25+.12*fbm(p*1.1)));
   return c+A*.045*smoothstep(1.1,.0,length(p-vec2(.7,.6))); }` },
+  // Curtains of light over a black ridge line.
+  aurora: { name: 'Aurora', glsl: `
+vec3 scene(vec2 uv, vec2 p){
+  vec3 c=mix(vec3(.020,.026,.042),vec3(.010,.014,.024),uv.y);
+  float s=hash(floor(gl_FragCoord.xy/1.6)); c+=step(.9985,s)*vec3(.5,.6,.75)*hash(floor(gl_FragCoord.xy/1.6)+3.)*.6*uv.y;
+  for(int i=0;i<3;i++){ float k=float(i); float x=p.x*(1.1+k*.35)+k*2.7;
+    float hem=-.16+k*.13+.17*sin(x*1.7+k)+.10*(fbm(vec2(x*1.6,k*5.))-.5);
+    float up=p.y-hem; float ray=.45+.55*noise(vec2(x*16.+fbm(vec2(x*3.,k))*5.,k*9.));
+    float veil=smoothstep(-.012,.035,up)*exp(-max(up,0.)*(4.6-k*.8))*ray;
+    c+=mix(A,A.zxy*.55+vec3(.02,.10,.09),.30*k*smoothstep(0.,.5,up))*veil*(.62-k*.14)*(.55+.45*sin(x*.9+1.2)); }
+  float ridge=-.36+.11*fbm(vec2(p.x*2.1+4.,1.))+.03*fbm(vec2(p.x*9.,2.));
+  return mix(c,vec3(.010,.013,.020),smoothstep(.002,-.002,p.y-ridge)); }` },
+  // Folded sheets, each lit along the crest it rolls over.
+  tide: { name: 'Tide', glsl: `
+vec3 scene(vec2 uv, vec2 p){
+  vec3 c=mix(vec3(.018,.023,.035),vec3(.036,.045,.066),uv.y);
+  for(int i=0;i<6;i++){ float k=float(i); float x=p.x+p.y*.22;
+    float crest=.40-k*.17+.13*sin(x*(1.35+k*.13)+k*1.35)+.05*sin(x*3.1-k*.9);
+    float d=crest-p.y; float px=1.2/min(R.x,R.y); float on=smoothstep(-px,px,d);
+    float light=.35+.65*smoothstep(-.9,.8,p.x+.35*sin(k*1.9));
+    vec3 sheet=vec3(.016,.021,.032)+A*(.05+.045*k)*exp(-d*5.5)*light+mix(A,vec3(.85,.94,1.),.4)*exp(-d*75.)*.34*light*light;
+    c=mix(c*(1.-.35*exp(-max(-d,0.)*14.)*(1.-on)),sheet,on); }
+  return c; }` },
 } satisfies Record<string, { name: string; glsl: string }>;
 
 export type WallpaperId = keyof typeof WALLPAPERS;
-export const isWallpaperId = (id: string): id is WallpaperId => id in WALLPAPERS;
+export const isWallpaperId = (id: string): id is WallpaperId => Object.hasOwn(WALLPAPERS, id);
 
 function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type)!;

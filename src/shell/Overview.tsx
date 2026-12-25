@@ -1,18 +1,16 @@
 import { Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { APPS, getApp, searchApps } from '@/apps/registry';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { APPS, getApp } from '@/apps/registry';
 import type { AppManifest } from '@/apps/types';
-import { displayPath, dirname } from '@/fs/path';
-import type { FsEntry } from '@/fs/types';
-import { vfs } from '@/system/filesystem';
-import { launch, openPath } from '@/system/launch';
+import { launch } from '@/system/launch';
 import { useSettings } from '@/system/settings';
-import { FileIcon } from '@/ui/FileIcon';
+import { Button } from '@/ui/controls';
 import { cx } from '@/ui/cx';
 import { openMenu } from '@/ui/menu';
 import { effectiveRect, windowsOn } from '@/wm/core';
 import { useWm, wmActions } from '@/wm/store';
 import { setPinned } from './Dock';
+import { useSearch, type Result } from './search';
 import { shell, useShell } from './state';
 import { useOverviewSlots } from './WindowLayer';
 
@@ -57,9 +55,9 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
     <div role="dialog" aria-label="Activities" className="contents" onKeyDown={onKeyDown}>
       <div className="fixed inset-0 z-20 animate-fade bg-void/72 backdrop-blur-xl" onPointerDown={() => shell.closeOverview()} />
       <div className="pointer-events-none fixed z-30 flex flex-col items-center" style={{ left: area.x, top: area.y, width: area.width, height: area.height }}>
-        <label className="pointer-events-auto mt-4 flex h-10 w-[min(25rem,calc(100%-2rem))] animate-rise items-center gap-2.5 rounded-full bg-white/10 px-4 ring-accent focus-within:bg-white/13 focus-within:ring-2">
+        <label className="pointer-events-auto mt-4 flex h-10 w-[min(28rem,calc(100%-2rem))] animate-rise items-center gap-2.5 rounded-full bg-white/10 px-4 ring-accent focus-within:bg-white/13 focus-within:ring-2">
           <Search size={16} className="text-dim" />
-          <input ref={input} value={query} onChange={(e) => shell.set({ query: e.target.value })} placeholder="Search apps and files" aria-label="Search apps and files" spellCheck={false}
+          <input ref={input} value={query} onChange={(e) => shell.set({ query: e.target.value })} placeholder="Search, calculate or run a command" aria-label="Search" spellCheck={false}
             role="combobox" aria-expanded={Boolean(query)} aria-controls="search-results" aria-activedescendant={query && results.length ? `result-${selected}` : undefined}
             data-quiet-focus className="w-full bg-transparent text-base outline-none placeholder:text-dim" />
         </label>
@@ -76,39 +74,33 @@ function OpenOverview({ mode }: { mode: 'windows' | 'apps' }) {
 
 // ── Search ───────────────────────────────────────────────────────────────────
 
-interface Result { key: string; title: string; detail: string; icon: React.ReactNode; run: () => void }
-
-function useSearch(query: string): { results: Result[]; searching: boolean } {
-  const q = query.trim().toLowerCase();
-  const [found, setFound] = useState<{ q: string; files: FsEntry[] }>({ q: '', files: [] });
-  useEffect(() => {
-    let stale = false;
-    const done = (files: FsEntry[]) => { if (!stale) setFound({ q, files }); };
-    if (!q) done([]);
-    else vfs().search(q, undefined, 8).then(done, () => done([]));
-    return () => { stale = true; };
-  }, [q]);
-  const results = useMemo(() => [
-    ...searchApps(q).map((app): Result => ({ key: app.id, title: app.name, detail: app.description, icon: <app.icon size={32} />, run: () => void launch(app.id) })),
-    // Until the search for this text finishes, keep what still matches from the last one.
-    ...found.files.filter((f) => f.name.toLowerCase().includes(q)).map((f): Result => ({ key: f.path, title: f.name, detail: displayPath(dirname(f.path)), icon: <FileIcon entry={f} size={32} />, run: () => { shell.closeOverview(); void openPath(f.path); } })),
-  ], [q, found]);
-  return { results, searching: found.q !== q };
-}
-
 function Results({ items, selected, query, searching }: { items: Result[]; selected: number; query: string; searching: boolean }) {
   useEffect(() => { document.getElementById(`result-${selected}`)?.scrollIntoView({ block: 'nearest' }); }, [selected]);
-  if (!items.length) return searching ? null : <p role="status" className="mt-14 text-base text-dim">Nothing matches “{query}”</p>;
+  if (!items.length) {
+    return searching ? null : (
+      <div role="status" className="pointer-events-auto mt-14 grid justify-items-center gap-3 text-base text-dim">
+        <p>Nothing matches “{query}”</p>
+        <Button onClick={() => void launch('nexo-ai', { ask: query })}>Ask Nexo AI</Button>
+      </div>
+    );
+  }
+  const groups = [...new Set(items.map((r) => r.group))];
   return (
-    <ul id="search-results" role="listbox" aria-label="Results" className="pointer-events-auto mt-5 grid w-[min(34rem,calc(100%-2rem))] animate-rise gap-0.5 overflow-auto pb-6">
-      {items.map((r, i) => (
-        <li key={r.key} id={`result-${i}`} role="option" aria-selected={i === selected} onClick={r.run}
-          className={cx('flex items-center gap-3.5 rounded-lg px-3 py-2', i === selected ? 'bg-white/14' : 'hover:bg-white/7')}>
-          {r.icon}<span className="min-w-0 flex-1"><span className="block truncate text-base font-medium">{r.title}</span><span className="block truncate text-dim">{r.detail}</span></span>
-          {i === selected && <kbd className="text-2xs text-faint">Enter</kbd>}
-        </li>
+    <div id="search-results" role="listbox" aria-label="Results" className="pointer-events-auto mt-4 w-[min(38rem,calc(100%-2rem))] animate-rise overflow-auto rounded-xl pb-6">
+      {groups.map((group) => (
+        <div key={group} role="group" aria-label={group} className="mt-2">
+          <span aria-hidden className="block px-3 pb-1 text-xs font-medium text-dim">{group}</span>
+          {items.map((r, i) => r.group === group && (
+            <div key={r.key} id={`result-${i}`} role="option" aria-selected={i === selected} onClick={r.run}
+              className={cx('flex items-center gap-3.5 rounded-lg px-3 py-1.5', i === selected ? 'bg-white/14' : 'hover:bg-white/7')}>
+              <span className="grid size-8 shrink-0 place-items-center">{r.icon}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-base font-medium">{r.title}</span>{r.detail && <span className="block truncate text-dim">{r.detail}</span>}</span>
+              {i === selected && <kbd className="text-2xs text-dim">Enter</kbd>}
+            </div>
+          ))}
+        </div>
       ))}
-    </ul>
+    </div>
   );
 }
 
@@ -211,7 +203,7 @@ function WindowTargets() {
 }
 
 function WorkspaceStrip() {
-  const { workspace, workspaceCount, windows, order, area, compact } = useWm();
+  const { workspace, workspaceCount, windows, order, area, compact, splits } = useWm();
   const dragging = useShell((s) => s.overviewDrag !== null);
   const [over, setOver] = useState<number | null>(null);
   const height = compact ? 58 : 78;
@@ -234,7 +226,7 @@ function WorkspaceStrip() {
             className={cx('relative shrink-0 overflow-hidden rounded-md bg-white/8 ring-2 transition-[box-shadow,background]', i === workspace ? 'ring-accent' : 'ring-white/10 hover:ring-white/30', over === i && 'bg-accent-soft ring-accent')}
             style={{ width: area.width * scale, height }}>
             {list.map((w) => {
-              const r = effectiveRect({ area, compact }, w);
+              const r = effectiveRect({ area, compact, splits }, w);
               const Icon = getApp(w.appId)!.icon;
               return (
                 <span key={w.id} className="absolute grid place-items-center rounded-[3px] bg-overlay ring-1 ring-white/16"

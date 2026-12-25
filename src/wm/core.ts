@@ -1,4 +1,4 @@
-import { fitInside, keepReachable, placeWindow, snapRect, type Rect, type Size, type SnapZone } from './geometry';
+import { EVEN, clamp, fitInside, keepReachable, placeWindow, snapRect, tileZones, type Rect, type Size, type SnapZone, type Split } from './geometry';
 
 /** JSON-safe launch arguments, so a session can be saved and restored. */
 export type AppArgs = Record<string, string | number | boolean | undefined>;
@@ -27,6 +27,8 @@ export interface WmState {
   workspace: number;
   workspaceCount: number;
   area: Rect;
+  /** Where tiled windows meet, on each workspace where that is not the middle. */
+  splits: Record<number, Split>;
   /** Small screens: every window fills the work area and cannot float. */
   compact: boolean;
 }
@@ -34,7 +36,7 @@ export interface WmState {
 export const MAX_WORKSPACES = 6;
 
 export const initialWm: WmState = {
-  windows: {}, order: [], focusedId: null, workspace: 0, workspaceCount: 2,
+  windows: {}, order: [], focusedId: null, workspace: 0, workspaceCount: 2, splits: {},
   area: { x: 0, y: 0, width: 1280, height: 720 }, compact: false,
 };
 
@@ -49,8 +51,8 @@ export interface OpenSpec {
   restore?: Partial<Pick<WindowState, 'rect' | 'snap' | 'minimized' | 'workspace' | 'onTop'>>;
 }
 
-export const effectiveRect = (s: Pick<WmState, 'area' | 'compact'>, w: Pick<WindowState, 'rect' | 'snap'>): Rect =>
-  s.compact ? s.area : w.snap ? snapRect(w.snap, s.area) : w.rect;
+export const effectiveRect = (s: Pick<WmState, 'area' | 'compact' | 'splits'>, w: Pick<WindowState, 'rect' | 'snap' | 'workspace'>): Rect =>
+  s.compact ? s.area : w.snap ? snapRect(w.snap, s.area, s.splits[w.workspace]) : w.rect;
 
 /** Windows on one workspace, back to front. Always-on-top windows sort last. */
 export function windowsOn(s: Pick<WmState, 'windows' | 'order'>, workspace: number): WindowState[] {
@@ -110,19 +112,55 @@ export const beginClose = (s: WmState, id: string): WmState =>
 export function removeWindow(s: WmState, id: string): WmState {
   if (!s.windows[id]) return s;
   const { [id]: _gone, ...windows } = s.windows;
-  const next = { ...s, windows, order: s.order.filter((x) => x !== id) };
+  const next = evenOut({ ...s, windows, order: s.order.filter((x) => x !== id) });
   return balance(s.focusedId === id ? refocus(next) : next);
 }
 
-export const setSnap = (s: WmState, id: string, snap: SnapZone | null): WmState => patch(s, id, { snap });
+/** Windows sharing a workspace's tiles, other than the one that fills it. */
+const tiled = (s: WmState, workspace: number) => windowsOn(s, workspace).filter((w) => w.snap && w.snap !== 'maximized');
+
+/** Back to the middle once nothing is tiled there, so a new pair starts even. */
+function evenOut(s: WmState): WmState {
+  const stale = Object.keys(s.splits).filter((n) => !tiled(s, Number(n)).length);
+  return stale.length ? { ...s, splits: Object.fromEntries(Object.entries(s.splits).filter(([n]) => !stale.includes(n))) } : s;
+}
+
+export const setSnap = (s: WmState, id: string, snap: SnapZone | null): WmState => evenOut(patch(s, id, { snap }));
+
+/** Move the line between tiled windows, leaving every window there at least its smallest size. */
+export function setSplit(s: WmState, workspace: number, change: Partial<Split>): WmState {
+  const list = tiled(s, workspace).filter((w) => !w.minimized);
+  const most = (side: string, size: 'width' | 'height') => Math.max(160, ...list.filter((w) => w.snap!.includes(side)).map((w) => w.minSize[size]));
+  const limit = (at: number, first: string, second: string, size: 'width' | 'height') => {
+    const [low, high] = [most(first, size) / s.area[size], 1 - most(second, size) / s.area[size]];
+    return low > high ? 0.5 : clamp(at, low, high);
+  };
+  const now = s.splits[workspace] ?? EVEN;
+  const next = { x: limit(change.x ?? now.x, 'left', 'right', 'width'), y: limit(change.y ?? now.y, 'top', 'bottom', 'height') };
+  return next.x === now.x && next.y === now.y ? s : { ...s, splits: { ...s.splits, [workspace]: next } };
+}
+
+/** Lay out the front four windows of a workspace so that all of them show, the front one first. */
+export function tileAll(s: WmState): WmState {
+  const list = windowsOn(s, s.workspace).filter((w) => !w.minimized).reverse().slice(0, 4);
+  const zones = tileZones(list.length);
+  return list.reduce((next, w, i) => patch(next, w.id, { snap: zones[i]! }), { ...s, splits: { ...s.splits, [s.workspace]: EVEN } });
+}
+
+/** Show the desktop, or bring back what that hid if nothing has been opened since. */
+export function toggleDesktop(s: WmState, hidden: readonly string[]): WmState {
+  const showing = windowsOn(s, s.workspace).filter((w) => !w.minimized);
+  const ids = showing.length ? showing.map((w) => w.id) : hidden;
+  return refocus(ids.reduce((next, id) => patch(next, id, { minimized: showing.length > 0 }), s));
+}
 
 export const toggleMaximize = (s: WmState, id: string): WmState =>
   setSnap(s, id, s.windows[id]?.snap === 'maximized' ? null : 'maximized');
 
 export const moveWindow = (s: WmState, id: string, rect: Rect): WmState =>
-  patch(s, id, { rect: keepReachable(rect, s.area), snap: null });
+  evenOut(patch(s, id, { rect: keepReachable(rect, s.area), snap: null }));
 
-export const resizeWindow = (s: WmState, id: string, rect: Rect): WmState => patch(s, id, { rect, snap: null });
+export const resizeWindow = (s: WmState, id: string, rect: Rect): WmState => evenOut(patch(s, id, { rect, snap: null }));
 
 export const setTitle = (s: WmState, id: string, title: string): WmState =>
   s.windows[id]?.title === title ? s : patch(s, id, { title });

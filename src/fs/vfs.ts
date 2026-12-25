@@ -1,5 +1,5 @@
 import { FsError, toFsError } from './errors';
-import { mimeFor } from './mime';
+import { isTextMime, mimeFor } from './mime';
 import * as p from './path';
 import type { FsChange, FsDriver, FsEntry, FsTx, NodeRecord, TreeEntry } from './types';
 
@@ -7,8 +7,31 @@ export const ROOT_ID = 'root';
 export const DEFAULT_CAPACITY = 500_000_000;
 export const MAX_FILE_SIZE = 64_000_000;
 
+/** File history: how much is kept, and how often a file being edited gets a new entry. */
+export const MAX_VERSIONS = 20;
+const MAX_VERSION_SIZE = 4_000_000;
+const VERSION_INTERVAL = 60_000;
+/**
+ * Earlier versions are nodes whose parent is no folder but the file they belong to. No path leads
+ * to them, so nothing else sees them, and older releases of NexoOS can still use the same disk.
+ */
+const versionsOf = (id: string) => `@${id}`;
+
+/** What a file held before it was written over. */
+export interface FileVersion {
+  id: string;
+  size: number;
+  /** When this content was last written. */
+  modifiedAt: number;
+}
+/** A line of a text file that contains what was searched for. */
+export interface TextMatch { entry: FsEntry; line: number; text: string }
+
 /** Directories the desktop depends on. They can be filled, but not removed or renamed. */
 const PROTECTED = new Set(['/', '/home', p.HOME, p.DESKTOP, p.TRASH]);
+
+/** Larger text files are left out of searches inside files. */
+const MAX_SEARCHED_SIZE = 1_000_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -32,6 +55,10 @@ export class VirtualFileSystem {
   private listeners = new Set<(change: FsChange) => void>();
   private channel: BroadcastChannel | null = null;
   private epoch = '';
+  /** Keep what files held before they are written over. */
+  history = false;
+  /** Work done since startup, for System Monitor. */
+  readonly stats = { reads: 0, writes: 0 };
   /** Called when this disk has been erased elsewhere, so everything on screen is out of date. */
   onReset: () => void = () => undefined;
 
@@ -155,6 +182,42 @@ export class VirtualFileSystem {
     });
   }
 
+  /**
+   * Case-insensitive search inside text files. Reads a few files per transaction, so that saving a
+   * file never waits for a long search.
+   */
+  async searchText(query: string, path = p.HOME, { limit = 20, signal }: { limit?: number; signal?: AbortSignal } = {}): Promise<TextMatch[]> {
+    const needle = query.toLowerCase();
+    const files = await this.read(path, async (tx, at) => {
+      const out: FsEntry[] = [];
+      const queue = [{ id: (await this.needDir(tx, at)).id, path: at }];
+      for (let dir = queue.shift(); dir && !signal?.aborted; dir = queue.shift()) {
+        for (const node of await tx.children(dir.id)) {
+          if (node.name.startsWith('.')) continue;
+          const entry = { ...node, path: p.join(dir.path, node.name) };
+          if (node.kind === 'directory') queue.push(entry);
+          else if (node.size && node.size <= MAX_SEARCHED_SIZE && isTextMime(node.mime)) out.push(entry);
+        }
+      }
+      return out;
+    });
+    const hits: TextMatch[] = [];
+    for (let i = 0; i < files.length && hits.length < limit && !signal?.aborted; i += 16) {
+      const batch = files.slice(i, i + 16);
+      const texts = await this.read(path, (tx) => Promise.all(batch.map((f) => tx.readContent(f.id))));
+      batch.forEach((entry, n) => {
+        const text = decoder.decode(texts[n]);
+        const at = text.toLowerCase().indexOf(needle);
+        if (at < 0 || hits.length >= limit) return;
+        const start = text.lastIndexOf('\n', at - 1) + 1;
+        const end = text.indexOf('\n', at);
+        const from = Math.max(start, at - 40);
+        hits.push({ entry, line: text.slice(0, at).split('\n').length, text: (from > start ? '…' : '') + text.slice(from, Math.min(end < 0 ? text.length : end, at + 120)).trim() });
+      });
+    }
+    return hits;
+  }
+
   async usage(): Promise<{ used: number; capacity: number }> {
     const used = await this.driver.transaction('readonly', (tx) => tx.getUsage());
     return { used, capacity: this.capacity };
@@ -193,6 +256,7 @@ export class VirtualFileSystem {
       }
       if (data.length > MAX_FILE_SIZE) throw new FsError('EFBIG', at, 'Files are limited to 64 MB');
       await this.charge(tx, data.length - (existing?.size ?? 0), at);
+      if (existing && this.history) await this.keepVersion(tx, existing, data);
       const node = existing ?? (await this.create(tx, await this.needDir(tx, p.dirname(at)), p.basename(at), 'file'));
       await tx.writeContent(node.id, data);
       await tx.put({ ...node, size: data.length, modifiedAt: Date.now(), rev: node.rev + 1 });
@@ -275,16 +339,60 @@ export class VirtualFileSystem {
   }
 
   /** First unused variant of `name` in `dir`: "a.txt", "a (2).txt", … */
-  async freeName(dir: string, name: string): Promise<string> {
-    const taken = new Set((await this.list(dir)).map((e) => e.name));
-    let candidate = name;
-    for (let n = 2; taken.has(candidate); n++) candidate = p.numberedName(name, n);
-    return candidate;
+  freeName(dir: string, name: string): Promise<string> {
+    return this.read(dir, async (tx, at) => this.freeNameIn(tx, (await this.needDir(tx, at)).id, name));
+  }
+
+  // ── History ────────────────────────────────────────────────────────────────
+
+  /** Earlier versions of a file, newest first. They follow it when it is renamed or moved. */
+  versions(path: string): Promise<FileVersion[]> {
+    return this.read(path, async (tx, at) => (await tx.children(versionsOf((await this.need(tx, at)).id)))
+      .sort((a, b) => b.modifiedAt - a.modifiedAt).map(({ id, size, modifiedAt }) => ({ id, size, modifiedAt })));
+  }
+
+  readVersion(path: string, version: string): Promise<Uint8Array> {
+    return this.read(path, async (tx, at) => {
+      await this.needVersion(tx, await this.need(tx, at), version);
+      return (await tx.readContent(version)) ?? new Uint8Array();
+    });
+  }
+
+  /** Bring an earlier version back. What the file holds now becomes a version itself. */
+  restoreVersion(path: string, version: string): Promise<void> {
+    return this.write(path, async (tx, at, touched) => {
+      const node = await this.need(tx, at);
+      await this.needVersion(tx, node, version);
+      const data = (await tx.readContent(version)) ?? new Uint8Array();
+      await this.charge(tx, data.length - node.size, at);
+      await this.keepVersion(tx, node, data, version);
+      await tx.writeContent(node.id, data);
+      await tx.put({ ...node, size: data.length, modifiedAt: Date.now(), rev: node.rev + 1 });
+      touched.add(at).add(p.dirname(at));
+    });
+  }
+
+  /** Space taken by earlier versions, everywhere on the disk. */
+  historySize(): Promise<number> {
+    return this.read('/', async (tx) => {
+      let total = 0;
+      await this.eachFile(tx, async (file) => { for (const v of await tx.children(versionsOf(file.id))) total += v.size; });
+      return total;
+    });
+  }
+
+  clearHistory(): Promise<void> {
+    return this.write('/', async (tx, at) => {
+      let freed = 0;
+      await this.eachFile(tx, async (file) => { freed += await this.forget(tx, file); });
+      await this.charge(tx, -freed, at);
+    });
   }
 
   // ── Trash ──────────────────────────────────────────────────────────────────
 
-  trash(path: string): Promise<void> {
+  /** Resolves to where the item is now. */
+  trash(path: string): Promise<string> {
     return this.write(path, async (tx, at, touched) => {
       this.guard(at);
       if (p.isInside(at, p.TRASH)) throw new FsError('EINVAL', at, 'Already in the trash');
@@ -293,6 +401,7 @@ export class VirtualFileSystem {
       const name = await this.freeNameIn(tx, bin.id, node.name);
       await tx.put({ ...node, parentId: bin.id, name, trashedFrom: at, rev: node.rev + 1 });
       touched.add(p.dirname(at)).add(p.TRASH).add(at);
+      return p.join(p.TRASH, name);
     });
   }
 
@@ -324,6 +433,64 @@ export class VirtualFileSystem {
 
   // ── Internals ──────────────────────────────────────────────────────────────
 
+  private async needVersion(tx: FsTx, file: NodeRecord, version: string): Promise<void> {
+    if ((await tx.get(version))?.parentId !== versionsOf(file.id)) throw new FsError('ENOENT', file.name, 'This version is no longer kept');
+  }
+
+  /**
+   * Remember what `node` holds before `next` replaces it. A file saved every few seconds gets one
+   * entry a minute, unless most of it is about to go. History never makes a write fail.
+   */
+  private async keepVersion(tx: FsTx, node: NodeRecord, next: Uint8Array, restoring?: string): Promise<void> {
+    if (!node.size || node.size > MAX_VERSION_SIZE) return;
+    const parentId = versionsOf(node.id);
+    const kept = (await tx.children(parentId)).sort((a, b) => a.modifiedAt - b.modifiedAt);
+    const now = Date.now();
+    const last = Math.max(0, ...kept.map((v) => v.createdAt));
+    if (!restoring && now - last < VERSION_INTERVAL && next.length >= node.size / 2) return;
+    const old = await tx.readContent(node.id);
+    if (!old || (old.length === next.length && old.every((byte, i) => byte === next[i]))) return;
+    while (kept.length >= MAX_VERSIONS) {
+      const at = leastUseful(kept.map((v) => (v.id === restoring ? NaN : v.modifiedAt)), now);
+      const [gone] = kept.splice(at, 1);
+      await this.charge(tx, -(await this.destroy(tx, gone!)), '');
+    }
+    if ((await tx.getUsage()) + node.size > this.capacity) return;
+    const id = crypto.randomUUID();
+    await tx.put({ id, parentId, name: id, kind: 'file', size: old.length, mime: node.mime, createdAt: now, modifiedAt: node.modifiedAt, rev: node.rev });
+    await tx.writeContent(id, old);
+    await this.charge(tx, old.length, '');
+  }
+
+  /** Drop a file's earlier versions. Resolves to the space they took. */
+  private async forget(tx: FsTx, file: NodeRecord): Promise<number> {
+    let freed = 0;
+    for (const v of await tx.children(versionsOf(file.id))) {
+      freed += v.size;
+      await tx.deleteContent(v.id);
+      await tx.delete(v.id);
+    }
+    return freed;
+  }
+
+  /** On a full disk earlier versions go first, oldest first. Resolves to the space they took. */
+  private async makeRoom(tx: FsTx, bytes: number): Promise<number> {
+    const all: NodeRecord[] = [];
+    await this.eachFile(tx, async (file) => { all.push(...await tx.children(versionsOf(file.id))); });
+    let freed = 0;
+    for (const v of all.sort((a, b) => a.createdAt - b.createdAt)) {
+      if (freed >= bytes) break;
+      freed += v.size;
+      await tx.deleteContent(v.id);
+      await tx.delete(v.id);
+    }
+    return freed;
+  }
+
+  private async eachFile(tx: FsTx, run: (file: NodeRecord) => Promise<void>, dir = ROOT_ID): Promise<void> {
+    for (const node of await tx.children(dir)) await (node.kind === 'file' ? run(node) : this.eachFile(tx, run, node.id));
+  }
+
   private async plantIn(tx: FsTx, entries: TreeEntry[], touched: Set<string>): Promise<{ added: number; renamed: number }> {
     const result = { added: 0, renamed: 0 };
     for (const { path, data } of entries) {
@@ -353,6 +520,7 @@ export class VirtualFileSystem {
 
   private async read<T>(path: string, run: (tx: FsTx, at: string) => Promise<T>): Promise<T> {
     const at = p.normalize(path);
+    this.stats.reads++;
     try {
       return await this.driver.transaction('readonly', (tx) => run(tx, at));
     } catch (error) {
@@ -363,6 +531,7 @@ export class VirtualFileSystem {
   private async write<T>(path: string, run: (tx: FsTx, at: string, touched: Set<string>) => Promise<T>): Promise<T> {
     const at = p.normalize(path);
     const touched = new Set<string>();
+    this.stats.writes++;
     let result: T;
     try {
       result = await this.driver.transaction('readwrite', async (tx) => {
@@ -456,6 +625,7 @@ export class VirtualFileSystem {
     if (node.kind === 'directory') {
       for (const child of await tx.children(node.id)) freed += await this.destroy(tx, child);
     } else {
+      freed += await this.forget(tx, node);
       await tx.deleteContent(node.id);
     }
     await tx.delete(node.id);
@@ -464,7 +634,8 @@ export class VirtualFileSystem {
 
   private async charge(tx: FsTx, delta: number, path: string): Promise<void> {
     if (!delta) return;
-    const next = Math.max(0, (await tx.getUsage()) + delta);
+    let next = Math.max(0, (await tx.getUsage()) + delta);
+    if (delta > 0 && next > this.capacity) next -= await this.makeRoom(tx, next - this.capacity);
     if (delta > 0 && next > this.capacity) throw new FsError('ENOSPC', path);
     await tx.setUsage(next);
   }
@@ -474,6 +645,20 @@ export class VirtualFileSystem {
     for (let n = 2; await tx.child(parentId, candidate); n++) candidate = p.numberedName(name, n);
     return candidate;
   }
+}
+
+/**
+ * Which of these times to give up, given in order: the one closest to its neighbors for its age. That leaves
+ * many recent versions and a few old ones, and always the first and the last.
+ */
+export function leastUseful(times: number[], now: number): number {
+  let best = 0;
+  let lowest = Infinity;
+  for (let i = 1; i < times.length - 1; i++) {
+    const gap = (times[i + 1]! - times[i - 1]!) / (now - times[i]! + 60_000);
+    if (gap < lowest) [best, lowest] = [i, gap];
+  }
+  return best;
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });

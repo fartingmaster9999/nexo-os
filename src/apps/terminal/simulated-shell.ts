@@ -6,16 +6,18 @@ import { COMMANDS, UsageError, ansi, type Context } from './commands';
 import { ShellSyntaxError, globToRegExp, parse, type Command, type Word } from './parse';
 
 const HISTORY_LIMIT = 500;
+/** How deep scripts may run other scripts. */
+const MAX_DEPTH = 8;
 
 /** A small shell written in TypeScript. It interprets commands itself; nothing is ever executed. */
 export class SimulatedShell implements ShellBackend {
   readonly label = 'Simulated shell';
-  readonly history: string[] = [];
+  private depth = 0;
   private cwd: string;
   private status = 0;
   private readonly env = new Map([['HOME', HOME], ['USER', 'nexo'], ['SHELL', 'nexosh'], ['TERM', 'xterm-256color']]);
 
-  constructor(private readonly fs: VirtualFileSystem, cwd = HOME, private readonly onCwd: (path: string) => void = () => undefined) {
+  constructor(private readonly fs: VirtualFileSystem, cwd = HOME, private readonly onCwd: (path: string) => void = () => undefined, readonly history: string[] = []) {
     this.cwd = cwd;
     this.env.set('PWD', cwd);
   }
@@ -29,6 +31,10 @@ export class SimulatedShell implements ShellBackend {
     if (!text) return this.status;
     if (this.history.at(-1) !== text) this.history.push(text);
     if (this.history.length > HISTORY_LIMIT) this.history.shift();
+    return this.line(text, io);
+  }
+
+  private async line(text: string, io: ShellIo): Promise<number> {
     try {
       let skip = false;
       for (const step of parse(text)) {
@@ -43,6 +49,31 @@ export class SimulatedShell implements ShellBackend {
       this.status = 2;
     }
     return this.status;
+  }
+
+  /** Run a file line by line. `$1` and the rest are its arguments. */
+  private async script(text: string, args: string[], io: ShellIo, name: string): Promise<number> {
+    if (this.depth >= MAX_DEPTH) throw new UsageError('scripts are nested too deeply');
+    const outer = args.map((_, i) => this.env.get(String(i + 1)));
+    args.forEach((arg, i) => this.env.set(String(i + 1), arg));
+    this.depth++;
+    try {
+      let status = 0;
+      for (const [i, line] of text.split(/\r?\n/).entries()) {
+        if (!line.trim() || line.trim().startsWith('#')) continue;
+        status = await this.line(line, io);
+        io.signal.throwIfAborted();
+        // A line the shell could not even read means the rest is not what its author had in mind.
+        if (status === 2 || status === 127) {
+          io.write(ansi.dim(`${name} stopped at line ${i + 1}\n`));
+          break;
+        }
+      }
+      return status;
+    } finally {
+      this.depth--;
+      outer.forEach((value, i) => (value === undefined ? this.env.delete(String(i + 1)) : this.env.set(String(i + 1), value)));
+    }
   }
 
   private async pipeline(commands: Command[], io: ShellIo): Promise<number> {
@@ -84,7 +115,7 @@ export class SimulatedShell implements ShellBackend {
       }
       let buffer = '';
       const ctx: Context = {
-        fs: this.fs, cwd: this.cwd, env: this.env, history: this.history, stdin: input, tty: last && !sink, io, err,
+        fs: this.fs, cwd: this.cwd, env: this.env, history: this.history, script: (text, args, file) => this.script(text, args, io, file), stdin: input, tty: last && !sink, io, err,
         out: (text) => { if (sink) buffer += text; else if (last) io.write(text); else capture(text); },
         setCwd: (path) => {
           this.env.set('OLDPWD', this.cwd);

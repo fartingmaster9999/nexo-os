@@ -1,5 +1,4 @@
-import type { Page } from '@playwright/test';
-import { expect, test } from './helpers';
+import { expect, holdFiles, test } from './helpers';
 
 test('move, resize, maximize, restore, minimize and close', async ({ os, page }) => {
   const w = await os.launch('Files', 'files');
@@ -113,22 +112,6 @@ test('launcher searches apps and files, entirely by keyboard', async ({ os, page
   await expect(os.window('monitor').getByRole('table')).toContainText('Text Editor');
 });
 
-/** Holds back every read of the filesystem until the returned function is called. */
-async function holdFiles(page: Page) {
-  const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((resolve) => {
-    const open = indexedDB.open('nexo-os-fs');
-    open.onsuccess = () => {
-      // Other transactions wait for a readwrite one, and this one lives as long as it keeps asking.
-      const store = open.result.transaction('nodes', 'readwrite').objectStore('nodes');
-      let held = true;
-      const ask = () => { store.count().onsuccess = () => { if (held) ask(); else open.result.close(); }; };
-      ask();
-      resolve({ now: () => { held = false; } });
-    };
-  }));
-  return () => release.evaluate((r) => r.now());
-}
-
 test('Enter in the launcher only runs what matches the text typed so far', async ({ os, page }) => {
   const options = page.getByRole('option');
   await page.getByRole('button', { name: 'Activities' }).click();
@@ -221,6 +204,7 @@ for (const [name, app, chunk] of [['Notes', 'notes', 'NotesApp'], ['Text Editor'
     await page.route((url) => url.pathname.includes(chunk), async (route) => { await turn; await route.continue(); });
     await page.reload();
     await os.ready();
+    await expect(calc.locator('[data-quiet-focus]').first()).toBeFocused(); // its own code has arrived too
     await page.keyboard.type('4');
     await expect(calc.getByRole('status', { name: 'Display' })).toHaveText('4');
     load();

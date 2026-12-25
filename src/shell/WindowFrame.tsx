@@ -6,9 +6,11 @@ import { cx } from '@/ui/cx';
 import { DialogLayer } from '@/ui/dialog';
 import { openMenu } from '@/ui/menu';
 import { MAX_WORKSPACES, effectiveRect } from '@/wm/core';
-import { resizeRect, snapRect, snapZoneAt, type Rect, type ResizeEdge } from '@/wm/geometry';
+import { resizeRect, sharedEdges, snapRect, snapZoneAt, type Rect, type ResizeEdge, type SnapZone } from '@/wm/geometry';
 import { useWm, wmActions } from '@/wm/store';
 import { AppHost } from './AppHost';
+import { LayoutPicker } from './LayoutPicker';
+import { tile } from './SnapAssist';
 import { shell, useShell } from './state';
 
 const EDGES: Record<ResizeEdge, string> = {
@@ -25,8 +27,8 @@ export function windowMenu(id: string) {
   return [
     { label: 'Minimize', icon: Minus, run: () => wmActions.minimize(id) },
     !s.compact && { label: w.snap === 'maximized' ? 'Restore' : 'Maximize', icon: Square, run: () => wmActions.toggleMaximize(id) },
-    !s.compact && { label: 'Tile left', run: () => wmActions.snap(id, 'left') },
-    !s.compact && { label: 'Tile right', run: () => wmActions.snap(id, 'right') },
+    !s.compact && { label: 'Tile left', run: () => tile(id, 'left') },
+    !s.compact && { label: 'Tile right', run: () => tile(id, 'right') },
     'separator' as const,
     !s.compact && { label: 'Always on top', checked: w.onTop, run: () => wmActions.toggleOnTop(id) },
     { label: 'Move to previous workspace', disabled: w.workspace === 0, run: () => wmActions.sendToWorkspace(id, w.workspace - 1, true) },
@@ -36,6 +38,22 @@ export function windowMenu(id: string) {
   ];
 }
 
+/**
+ * Run `apply` with the newest value at most once per frame. A mouse can report many positions
+ * between two frames, and only the last of them will ever be seen.
+ */
+function perFrame<T>(apply: (value: T) => void): { set: (value: T) => void; flush: () => void } {
+  let handle = 0;
+  let latest: { value: T } | null = null;
+  const flush = () => {
+    cancelAnimationFrame(handle);
+    handle = 0;
+    if (latest) apply(latest.value);
+    latest = null;
+  };
+  return { set: (value) => { latest = { value }; handle ||= requestAnimationFrame(flush); }, flush };
+}
+
 interface FrameProps { id: string; z: number; slot: Rect | null }
 
 export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps) {
@@ -43,10 +61,12 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
   const area = useWm((s) => s.area);
   const compact = useWm((s) => s.compact);
   const workspace = useWm((s) => s.workspace);
+  const splits = useWm((s) => s.splits);
   const focused = useWm((s) => s.focusedId === id);
   const overview = useShell((s) => s.overview);
   const lift = useShell((s) => (s.overviewDrag?.id === id ? s.overviewDrag : null));
-  const [live, setLive] = useState(false);
+  const [dragging, setLive] = useState(false);
+  const shared = useShell((s) => s.resizing);
   const [header, setHeader] = useState<HTMLElement | null>(null);
   const [headerClaimed, claimHeader] = useState(false);
   const frame = useRef<HTMLElement>(null);
@@ -78,7 +98,9 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
     const bar = e.currentTarget as HTMLElement;
     const { clientX, clientY, pointerId } = e;
     let moving = false;
-    let zone: ReturnType<typeof snapZoneAt> = null;
+    let zone: SnapZone | null = null;
+    const split = start.splits[start.workspace];
+    const place = perFrame((at: Rect) => wmActions.move(id, at));
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - clientX, dy = ev.clientY - clientY;
       if (!moving) {
@@ -87,23 +109,24 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
         bar.setPointerCapture(pointerId);
         setLive(true);
       }
-      wmActions.move(id, { ...origin, x: origin.x + dx, y: origin.y + dy });
+      place.set({ ...origin, x: origin.x + dx, y: origin.y + dy });
       const next = snapZoneAt({ x: ev.clientX, y: ev.clientY }, start.area);
       if (next !== zone) {
         zone = next;
-        shell.set({ snapPreview: zone && snapRect(zone, start.area) });
+        shell.set({ snapPreview: zone && snapRect(zone, start.area, split) });
       }
     };
     const end = (ev: PointerEvent) => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', end);
       removeEventListener('pointercancel', end);
+      place.flush();
       setLive(false);
       shell.set({ snapPreview: null });
       if (zone && ev.type === 'pointerup') {
         // Restoring later should return to where the drag began, not to the screen edge.
         wmActions.move(id, win.rect);
-        wmActions.snap(id, zone);
+        tile(id, zone);
       }
     };
     // On the window: a quick flick leaves the title bar before the drag threshold is reached.
@@ -152,12 +175,23 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     const s = useWm.getState();
-    const from = effectiveRect(s, s.windows[id]!);
+    const win = s.windows[id]!;
+    const from = effectiveRect(s, win);
+    const shared = win.snap && sharedEdges(win.snap, edge);
+    const place = perFrame((ev: PointerEvent) => {
+      if (shared && (shared.x || shared.y)) {
+        // Between tiled windows: move the line they share, and with it everything beside it.
+        wmActions.split(win.workspace, { ...(shared.x && { x: (ev.clientX - s.area.x) / s.area.width }), ...(shared.y && { y: (ev.clientY - s.area.y) / s.area.height }) });
+      } else wmActions.resize(id, resizeRect(from, edge, { x: ev.clientX - e.clientX, y: ev.clientY - e.clientY }, win.minSize, s.area));
+    });
     const move = (ev: PointerEvent) => {
       setLive(true);
-      wmActions.resize(id, resizeRect(from, edge, { x: ev.clientX - e.clientX, y: ev.clientY - e.clientY }, w!.minSize, s.area));
+      shell.set({ resizing: Boolean(shared && (shared.x || shared.y)) });
+      place.set(ev);
     };
     const end = () => {
+      place.flush();
+      shell.set({ resizing: false });
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
       handle.removeEventListener('pointercancel', end);
@@ -172,7 +206,8 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
   const app = getApp(w.appId);
   if (!app) return null;
 
-  const rect = effectiveRect({ area, compact }, w);
+  const rect = effectiveRect({ area, compact, splits }, w);
+  const live = dragging || (shared && w.snap !== null);
   const away = w.workspace !== workspace;
   const inOverview = overview !== 'closed';
   const hidden = w.minimized || away || (inOverview && !slot);
@@ -193,16 +228,18 @@ export const WindowFrame = memo(function WindowFrame({ id, z, slot }: FrameProps
       onPointerDownCapture={() => wmActions.focus(id)}
       onFocusCapture={(e) => { if (e.target !== frame.current) lastFocus.current = e.target as HTMLElement; }}>
       <div className="window-inner flex min-h-0 flex-1 flex-col overflow-hidden">
-        <header ref={titlebar} className="titlebar relative flex h-[42px] shrink-0 touch-none items-center gap-2 pr-2 pl-3">
+        <header ref={titlebar} className="titlebar @container relative flex h-[42px] shrink-0 touch-none items-center gap-2 pr-2 pl-3">
           <div ref={setHeader} className="flex h-full min-w-0 flex-1 items-center gap-2">
             {!headerClaimed && <><app.icon size={18} /><h1 className="truncate font-medium">{w.title}</h1></>}
           </div>
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Window controls" data-window-controls>
             <Control label="Minimize" onClick={() => wmActions.minimize(id)}><Minus size={14} strokeWidth={2.2} /></Control>
             {!compact && (
-              <Control label={w.snap === 'maximized' ? 'Restore' : 'Maximize'} onClick={() => wmActions.toggleMaximize(id)}>
-                {w.snap === 'maximized' ? <Copy size={12} strokeWidth={2.2} className="-scale-x-100" /> : <Square size={11} strokeWidth={2.4} />}
-              </Control>
+              <LayoutPicker current={w.snap} onPick={(zone) => { wmActions.focus(id); tile(id, zone); }}>
+                <Control label={w.snap === 'maximized' ? 'Restore' : 'Maximize'} onClick={() => wmActions.toggleMaximize(id)}>
+                  {w.snap === 'maximized' ? <Copy size={12} strokeWidth={2.2} className="-scale-x-100" /> : <Square size={11} strokeWidth={2.4} />}
+                </Control>
+              </LayoutPicker>
             )}
             <Control label="Close" danger onClick={() => void wmActions.close(id)}><X size={14} strokeWidth={2.2} /></Control>
           </div>

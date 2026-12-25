@@ -3,7 +3,7 @@
 ```
 src/apps/      Applications, each in its own lazily loaded bundle
 src/shell/     What you see: panel, dock, desktop, windows, overview
-src/system/    Services: settings, launching, sessions, notifications, file actions
+src/system/    Services: settings, launching, sessions, notifications, files, undo, timers, routines
 src/wm/        Window manager            src/fs/   Virtual filesystem
 src/ui/        Menus, dialogs, icons     src/theme/ Colors, type, wallpapers
 delivery/      Build plugin, CDN loader, service worker and security headers
@@ -12,6 +12,29 @@ scripts/       Building, checking and releasing
 
 Dependencies point downward. `wm/core.ts`, `wm/geometry.ts` and all of `fs/` know nothing about React
 or the DOM, so they are tested directly.
+
+## Actions
+
+`shell/actions.ts` lists what NexoOS can be asked to do: some 35 actions such as `window.tile`, `file.rename` and
+`timer.start`. Each has a name, typed parameters, and a function. Search, routines, the terminal's `nexo` command,
+saved notification buttons and Nexo AI can start these and nothing else, and all of them go through `perform`, which
+
+1. refuses names that do not exist and values outside what the action declares, so stored or generated input is safe;
+2. asks the person at the screen before anything with the risk `danger`, whoever started it;
+3. records how to undo it, if it can be undone, and writes changes and failures to the activity log.
+
+File actions stay inside the home folder. To add an action, add an entry to the list. Search, the terminal and routines
+then have it at once.
+
+**Undo** (`system/undo.ts`) is a list of steps. Running a step does the work and returns the step that reverses it, so redo
+needs no code of its own. A step checks that the item is still the same one, by `id`, and undoing something that made a file
+moves it to the trash. Undo never deletes anything.
+
+**Nexo AI** separates deciding from doing. A `Planner` gets a sentence and a small read-only view of the desktop, and returns
+a list of actions. The app checks that list like any other input, shows it, and runs it only after a click, unless it only
+opens or arranges things. The one planner today, `localPlanner`, uses rules. A model could take its place by implementing
+`Planner`, with `actionCatalog()` as its tools: the same list with JSON schemas. That needs a backend that holds the key,
+and a change to the security policy, which allows no connections to other sites.
 
 ## Window manager
 
@@ -25,6 +48,8 @@ about unsaved work before closing.
   with a compositor transform.
 - Windows stay mounted across workspaces and in the overview, which shows them live by scaling them.
   Hidden windows are `inert`.
+- Pointer moves are applied at most once per frame, however often the mouse reports.
+- Tiled windows on a workspace share one `split`, so the line between them cannot leave a gap.
 - Keyboard focus follows window focus and returns to where it was. Dragging, resizing and the window
   buttons do not take it.
 
@@ -40,6 +65,11 @@ Beneath it is an `FsDriver`, which only has to run atomic transactions over reco
 
 Every change is one transaction, so a failed copy leaves nothing behind. Restoring a backup is one too
 (`plant`): the whole file is checked first, and then everything is written or nothing is.
+
+**History.** Writing over a file keeps what it held as a version: a node whose parent is the file itself, so no path leads to it
+and older releases can still use the disk. There is at most one a minute, unless most of the file is about to go, and
+at most 20 per file, thinned so that recent ones stay close together. Versions count as used space. On a full disk
+the oldest are removed to make room, so they never cause a write to fail.
 
 Changes are announced to other tabs over a `BroadcastChannel`. Messages are only hints to look again: anything
 that is not a list of valid paths is dropped, and what a tab shows always comes from the disk.
@@ -95,6 +125,7 @@ Never forward commands to a shared Nexo backend.
   no scripts and no access to the desktop.
 - Web pages are sandboxed without `allow-same-origin`, so they cannot reach NexoOS or its storage.
 - Imported backups are treated as untrusted. Every entry is checked before the first one is written.
+- Markdown is turned into React elements, never into HTML, so a document cannot bring markup or scripts of its own.
 - Files dragged inside NexoOS are identified by a random, single-use ticket. The paths stay in the page, so
   another site can neither read them nor invent them.
 - Browsers enforce most of this through headers, which [Delivery](DELIVERY.md) lists.
@@ -107,6 +138,6 @@ cannot read a user's files.
 
 | Where | Covers |
 | --- | --- |
-| `tests/unit` | Window logic, filesystem, shell, calculator, CDN and header rules, and the service worker under faults |
-| `tests/integration` | Sessions, launching, backup, erasing and dragging across layers, and the release script in scratch repositories |
-| `tests/e2e` | The production build in a browser: windows, files, settings, phone layout, axe accessibility checks, and CDN outage, tampering, upgrades and offline use |
+| `tests/unit` | Window logic, filesystem and history, shell, calculator, editor, Markdown, the Nexo AI planner, CDN and header rules, and the service worker under faults |
+| `tests/integration` | Actions, undo, routines, timers, sessions, launching, backup, erasing and dragging across layers, and the release script in scratch repositories |
+| `tests/e2e` | The production build in a browser: windows, files, settings, search, every app, phone layout, axe accessibility checks, and CDN outage, tampering, upgrades and offline use |

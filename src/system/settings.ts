@@ -16,6 +16,8 @@ export interface Settings {
   nightLight: boolean;
   doNotDisturb: boolean;
   restoreSession: boolean;
+  /** Keep earlier versions of files that are written over. */
+  fileHistory: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -32,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   nightLight: false,
   doNotDisturb: false,
   restoreSession: true,
+  fileHistory: true,
 };
 
 const KEY = 'nexo.settings';

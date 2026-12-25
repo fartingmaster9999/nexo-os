@@ -19,6 +19,8 @@ export class LineEditor {
   private historyAt: number | null = null;
   private draft = '';
   active = false;
+  /** Ctrl+R: what is being looked for, and which earlier line shows it. */
+  private search: { query: string; at: number } | null = null;
   /** Keys pressed while a command runs, replayed at the next prompt. */
   private ahead: string[] = [];
   private queue: Promise<void> = Promise.resolve();
@@ -33,6 +35,7 @@ export class LineEditor {
     this.at = 0;
     this.row = 0;
     this.historyAt = null;
+    this.search = null;
     this.active = true;
     this.screen.write(this.prompt);
     for (const data of this.ahead.splice(0)) void this.input(data);
@@ -50,6 +53,12 @@ export class LineEditor {
 
   redraw(): void {
     const { columns } = this.screen;
+    if (this.search) {
+      const shown = `(search) ${this.search.query}: ${this.shell.history[this.search.at] ?? ''}`;
+      this.screen.write(`${this.row > 0 ? `\x1b[${this.row}A` : ''}\r\x1b[J${[...shown].slice(0, columns - 1).join('')}`);
+      this.row = 0;
+      return;
+    }
     const up = this.row > 0 ? `\x1b[${this.row}A` : '';
     const end = this.promptWidth + this.chars.length;
     const cursor = this.promptWidth + this.at;
@@ -89,6 +98,30 @@ export class LineEditor {
     }
     this.historyAt = next;
     this.set(history[next]!);
+  }
+
+  /** The next earlier line that contains the text. Stays where it is when there is none. */
+  private seek(query: string, from: number): void {
+    const { history } = this.shell;
+    let at = Math.min(from, history.length - 1);
+    while (at >= 0 && !history[at]!.includes(query)) at--;
+    this.search = { query, at: at >= 0 ? at : query === this.search?.query ? this.search.at : -1 };
+    this.redraw();
+  }
+  /** Returns true when the key was for the search alone. Any other key accepts the line and then acts on it. */
+  private searching(data: string): boolean {
+    const { query, at } = this.search!;
+    const text = data >= ' ' && data !== '\x7f' ? data : '';
+    if (data === '\x12') this.seek(query, at - 1);
+    else if (data === '\x7f') this.seek(query.slice(0, -1), Infinity);
+    else if (text) this.seek(query + text, at < 0 ? Infinity : at);
+    else {
+      this.search = null;
+      if (data === '\x07' || data === '\x1b' || data === '\x03') this.redraw();
+      else this.set(this.shell.history[at] ?? this.line);
+      return data === '\x07' || data === '\x1b' || data === '\x03';
+    }
+    return true;
   }
 
   private wordStart(): number {
@@ -142,7 +175,9 @@ export class LineEditor {
       this.ahead.push(data);
       return;
     }
+    if (this.search && this.searching(data)) return;
     const keys: Record<string, () => void | Promise<void>> = {
+      '\x12': () => this.seek('', Infinity),
       '\x7f': () => { if (this.at) this.cut(this.at - 1, this.at); }, '\b': () => { if (this.at) this.cut(this.wordStart(), this.at); },
       '\x1b[3~': () => { if (this.at < this.chars.length) { const at = this.at; this.cut(at, at + 1); } },
       '\x1b[D': () => this.jump(this.at - 1), '\x02': () => this.jump(this.at - 1), '\x1b[C': () => this.jump(this.at + 1), '\x06': () => this.jump(this.at + 1),

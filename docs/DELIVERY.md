@@ -92,7 +92,10 @@ the deploy command to `npx wrangler deploy`. Keep that file: without it, Wrangle
 Cloudflare's Vite plugin, and fails. NexoOS does not need the plugin, which is for projects with Worker code.
 
 Cloudflare Pages is not a good fit. Without a `404.html` it answers every missing file with the page itself, and
-browsers would then keep that answer for a year for anything under `/assets/`.
+a script that is not there would then load as a web page.
+
+Hashed files are cached for a year, so each has its own rule in `_headers`. One rule for `/assets/*` would also cover
+files that are missing, and browsers would then keep that 404 for a year.
 
 | Header | Value | Why |
 | --- | --- | --- |

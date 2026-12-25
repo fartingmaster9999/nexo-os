@@ -4,10 +4,12 @@ import { isTap } from '@/lib/pointer';
 import { DESKTOP, HOME } from '@/fs/path';
 import type { FsEntry } from '@/fs/types';
 import { hasDraggedPaths, hasHostFiles, readDraggedPaths, startPathDrag } from '@/system/drag';
-import { createEntry, importFiles, moveToTrash, paste, renameEntry, transfer, useClipboard } from '@/system/file-actions';
+import { createEntry, importFiles, moveToTrash, paste, renameEntry, reverseFiles, transfer, useClipboard } from '@/system/file-actions';
 import { fileMenu } from '@/system/file-menu';
 import { useDirectory, vfs } from '@/system/filesystem';
 import { launch, openPath } from '@/system/launch';
+import { showQuickLook } from '@/system/quick-look';
+import { useUndo } from '@/system/undo';
 import { storage, updateSettings, useSettings } from '@/system/settings';
 import { ACCENTS } from '@/theme/accents';
 import { isWallpaperId, paintWallpaper } from '@/theme/wallpapers';
@@ -196,6 +198,9 @@ export function DesktopSurface() {
     else if (e.key === 'c' && e.ctrlKey && paths.length) useClipboard.setState({ paths, mode: 'copy' });
     else if (e.key === 'x' && e.ctrlKey && paths.length) useClipboard.setState({ paths, mode: 'cut' });
     else if (e.key === 'v' && e.ctrlKey) void paste(DESKTOP);
+    else if (e.key.toLowerCase() === 'z' && e.ctrlKey) void reverseFiles(e.shiftKey ? 'redo' : 'undo');
+    else if (e.key === 'y' && e.ctrlKey) void reverseFiles('redo');
+    else if (e.key === ' ' && !e.ctrlKey && chosen.length) showQuickLook(chosen, icons);
     else if (e.key.startsWith('Arrow') && icons.length) {
       const at = chosen[0] && layout[chosen[0].id];
       const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]!;
@@ -241,11 +246,13 @@ export function DesktopSurface() {
 const dist = (a: Cell, b: Cell) => Math.abs(a.col - b.col) * 10 + Math.abs(a.row - b.row);
 
 function desktopMenu() {
+  const last = useUndo.getState().past.findLast((e) => e.kind === 'file');
   const canPaste = useClipboard.getState().paths.length > 0;
   return [
     { label: 'New folder…', icon: FolderPlus, run: () => void createEntry(SHELL_SCOPE, DESKTOP, 'directory') },
     { label: 'New file…', icon: FilePlus, run: () => void createEntry(SHELL_SCOPE, DESKTOP, 'file') },
     { label: 'Paste', disabled: !canPaste, run: () => void paste(DESKTOP) },
+    { label: last ? `Undo ${last.label[0]!.toLowerCase()}${last.label.slice(1)}` : 'Undo', hint: 'Ctrl+Z', disabled: !last, run: () => void reverseFiles('undo') },
     'separator' as const,
     { label: 'Show desktop in Files', run: () => void launch('files', { path: DESKTOP }) },
     { label: 'Open in Terminal', icon: SquareTerminal, run: () => void launch('terminal', { cwd: DESKTOP }) },

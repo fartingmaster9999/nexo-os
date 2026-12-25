@@ -9,7 +9,8 @@ import { HOME, displayPath } from '@/fs/path';
 import { hasDraggedPaths, readDraggedPaths } from '@/system/drag';
 import { vfs } from '@/system/filesystem';
 import { launch, openPath } from '@/system/launch';
-import { useSettings } from '@/system/settings';
+import { actionCatalog, perform } from '@/shell/actions';
+import { storage, useSettings } from '@/system/settings';
 import { HeaderBar, useWindow } from '@/system/window-api';
 import { ACCENTS } from '@/theme/accents';
 import { IconButton } from '@/ui/controls';
@@ -22,6 +23,12 @@ const THEME = {
   background: '#0b0e15', foreground: '#dfe5ee', selectionBackground: '#2589ff55', black: '#1d2430', brightBlack: '#8590a3', red: '#ff7a7a', brightRed: '#ff9d9d',
   green: '#3fcf8e', brightGreen: '#6fe3b0', yellow: '#f7b955', brightYellow: '#ffd287', blue: '#54a6ff', brightBlue: '#8cc4ff', magenta: '#b1a6ff', brightMagenta: '#cdc6ff',
   cyan: '#67d9ec', brightCyan: '#9ceaf6', white: '#dfe5ee', brightWhite: '#ffffff',
+};
+
+const HISTORY = 'nexo.shell-history';
+/** Commands from earlier visits. A line that starts with a space is left out, as in other shells. */
+const readHistory = (): string[] => {
+  try { return (JSON.parse(storage.get(HISTORY) ?? '[]') as unknown[]).filter((h) => typeof h === 'string').slice(-200); } catch { return []; }
 };
 
 export default function TerminalApp({ args }: AppProps) {
@@ -45,8 +52,9 @@ export default function TerminalApp({ args }: AppProps) {
       setCwd(path);
       win.setTitle(`Terminal: ${displayPath(path)}`);
       win.setArgs({ cwd: path });
-    });
+    }, readHistory());
     const run = async (line: string) => {
+      storage.set(HISTORY, JSON.stringify([...shell.history.filter((h) => h !== line.trim()), ...(line.trim() && !line.startsWith(' ') ? [line.trim()] : [])].slice(-200)));
       running = new AbortController();
       const { signal } = running;
       let cleared = false;
@@ -61,6 +69,7 @@ export default function TerminalApp({ args }: AppProps) {
           const app = APPS.find((a) => a.id === name.toLowerCase() || a.name.toLowerCase() === name.toLowerCase());
           return Boolean(app && launch(app.id));
         },
+        desktop: { actions: actionCatalog, perform: (name, values) => perform(name, values, 'terminal') },
       });
       running = null;
       if (disposed) return;

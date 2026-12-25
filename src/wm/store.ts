@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import * as core from './core';
 import type { AppArgs, OpenSpec, WmState } from './core';
-import type { Rect, SnapZone } from './geometry';
+import type { Rect, SnapZone, Split } from './geometry';
 
 /** Live window-manager state. All rules live in `core.ts`; this binds them to a store. */
 export const useWm = create<WmState>(() => core.initialWm);
@@ -13,6 +13,10 @@ const CLOSE_ANIMATION = 150;
 type CloseGuard = () => boolean | Promise<boolean>;
 const guards = new Map<string, CloseGuard>();
 const asking = new Set<string>();
+/** What "show desktop" last hid. */
+let hidden: string[] = [];
+/** Windows closed since startup, newest last, for reopening. */
+export const recentlyClosed: core.WindowState[] = [];
 
 export const wmActions = {
   open: (spec: OpenSpec) => run((s) => core.openWindow(s, spec)),
@@ -25,6 +29,14 @@ export const wmActions = {
   resize: (id: string, rect: Rect) => run((s) => core.resizeWindow(s, id, rect)),
   setTitle: (id: string, title: string) => run((s) => core.setTitle(s, id, title)),
   setArgs: (id: string, args: AppArgs) => run((s) => core.setArgs(s, id, args)),
+  split: (workspace: number, change: Partial<Split>) => run((s) => core.setSplit(s, workspace, change)),
+  tileAll: () => run(core.tileAll),
+  toggleDesktop: () => run((s) => {
+    const showing = core.windowsOn(s, s.workspace).filter((w) => !w.minimized);
+    const next = core.toggleDesktop(s, hidden);
+    hidden = showing.map((w) => w.id);
+    return next;
+  }),
   toggleOnTop: (id: string) => run((s) => core.toggleOnTop(s, id)),
   setArea: (area: Rect, compact: boolean) => run((s) => core.setArea(s, area, compact)),
   switchWorkspace: (n: number) => run((s) => core.switchWorkspace(s, n)),
@@ -52,6 +64,8 @@ export const wmActions = {
       }
     }
     guards.delete(id);
+    recentlyClosed.push(useWm.getState().windows[id] ?? window);
+    if (recentlyClosed.length > 10) recentlyClosed.shift();
     run((s) => core.beginClose(s, id));
     setTimeout(() => run((s) => core.removeWindow(s, id)), CLOSE_ANIMATION);
     return true;

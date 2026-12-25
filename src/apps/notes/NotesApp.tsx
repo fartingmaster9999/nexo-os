@@ -1,4 +1,4 @@
-import { ChevronLeft, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, History, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
@@ -6,7 +6,9 @@ import { HOME, extname, join } from '@/fs/path';
 import type { FsEntry } from '@/fs/types';
 import { formatModified } from '@/lib/format';
 import { vfs, useDirectory } from '@/system/filesystem';
+import { moveToTrash } from '@/system/file-actions';
 import { notify } from '@/system/notifications';
+import { showHistory } from '@/system/quick-look';
 import { useSettings } from '@/system/settings';
 import { HeaderBar, useCloseGuard, useWindow } from '@/system/window-api';
 import { Button, EmptyState, IconButton } from '@/ui/controls';
@@ -81,7 +83,8 @@ export default function NotesApp({ args }: AppProps) {
       <HeaderBar>
         {win.compact && current ? <IconButton label="All notes" icon={ChevronLeft} onClick={() => open(null)} /> : <Button icon={Plus} onClick={() => void create()}>New note</Button>}
         <h1 className="min-w-0 flex-1 truncate text-center font-semibold">{(current && previews[current.id]?.title) || 'Notes'}</h1>
-        {current && <IconButton label="Move note to trash" icon={Trash2} onClick={() => void vfs().trash(current.path).then(() => open(null))} />}
+        {current && <IconButton label="Version history" icon={History} onClick={() => showHistory(current.path)} />}
+        {current && <IconButton label="Move note to trash" icon={Trash2} onClick={() => void moveToTrash([current.path]).then(() => open(null))} />}
       </HeaderBar>
       {list}
       {current ? <NoteEditor key={current.id} entry={current} /> : !win.compact && !loading && (

@@ -13,6 +13,12 @@ export class Desktop {
     await this.page.goto(url);
     await this.ready();
   }
+  /** Start again. Fonts first: Firefox reports a download cut short as an error. */
+  async reload() {
+    await this.page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await this.page.reload();
+    await this.ready();
+  }
   async ready() {
     await expect(this.page.getByRole('navigation', { name: 'Dock' })).toBeVisible();
     await expect(this.page.locator('#boot')).toHaveCount(0);
@@ -62,6 +68,22 @@ export class Desktop {
   screen(w: Locator): Promise<string> {
     return w.locator('.xterm-rows').innerText().then((t) => t.replace(/\u00a0/g, ' '));
   }
+}
+
+/** Holds back every read of the filesystem until the returned function is called. */
+export async function holdFiles(page: Page) {
+  const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((resolve) => {
+    const open = indexedDB.open('nexo-os-fs');
+    open.onsuccess = () => {
+      // Other transactions wait for a readwrite one, and this one lives as long as it keeps asking.
+      const store = open.result.transaction('nodes', 'readwrite').objectStore('nodes');
+      let held = true;
+      const ask = () => { store.count().onsuccess = () => { if (held) ask(); else open.result.close(); }; };
+      ask();
+      resolve({ now: () => { held = false; } });
+    };
+  }));
+  return () => release.evaluate((r) => r.now());
 }
 
 export const test = base.extend<{ os: Desktop }>({

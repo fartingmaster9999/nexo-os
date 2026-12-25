@@ -15,6 +15,12 @@ for (const [name, url, dir] of builds) {
       expect(file).toContain(`${header}: ${sent[header.toLowerCase()]}\n`);
     }
     expect(sent['cross-origin-embedder-policy']).toBeUndefined();
+    // A file of this build is kept for a year. A missing one must be asked for again.
+    const { files } = JSON.parse(readFileSync(new URL(`../../${dir}/release.json`, import.meta.url), 'utf8')) as { files: Record<string, unknown> };
+    expect((await request.get(`${url}${Object.keys(files)[0]}`)).headers()['cache-control']).toContain('immutable');
+    const missing = await request.get(`${url}assets/gone.js`);
+    expect(missing.status()).toBe(404);
+    expect(missing.headers()['cache-control'] ?? '').not.toContain('immutable');
   });
 
   test(`${name}: cannot be framed, while full screen, clipboard and web pages still work`, async ({ page, context, browserName }) => {

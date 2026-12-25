@@ -127,6 +127,21 @@
   .field:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
   .field::placeholder { color: var(--color-faint); }
 
+  /* Text Editor: the field sits exactly on top of its own text, so both must lay out alike. */
+  .editor-sheet { display: grid; min-height: 100%; counter-reset: line; --gutter: 1.25rem; }
+  .editor-sheet[data-numbers='true'] { --gutter: calc(var(--digits) + 2.25rem); }
+  .editor-lines, .editor-field {
+    grid-area: 1 / 1; margin: 0; padding: 0.75rem 1.25rem 2rem var(--gutter); border: 0;
+    font: inherit; letter-spacing: inherit; tab-size: 4; white-space: pre; overflow: hidden;
+  }
+  .editor-sheet[data-wrap='true'] > * { min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+  .editor-field { width: 100%; color: transparent; caret-color: var(--color-ink); }
+  .editor-lines { pointer-events: none; }
+  .editor-lines > div { counter-increment: line; }
+  .editor-sheet[data-numbers='true'] .editor-lines > div::before {
+    content: counter(line); float: left; width: var(--digits); margin-left: calc(-1rem - var(--digits)); text-align: right; color: #6f7a8d;
+  }
+
   .slider { appearance: none; height: 20px; background: transparent; width: 100%; }
   .slider::-webkit-slider-runnable-track {
     height: 4px; border-radius: 2px;

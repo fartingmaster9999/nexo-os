@@ -17,7 +17,7 @@ export default function MonitorApp() {
   const [tab, setTab] = useState<Tab>('apps');
   const samples = useSamples(true);
   return (
-    <div className="h-full overflow-auto">
+    <div role="region" aria-label="Measurements" tabIndex={0} data-quiet-focus className="h-full overflow-auto">
       <HeaderBar>
         <div className="flex flex-1 justify-center"><Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'apps', label: 'Apps' }, { value: 'performance', label: 'Performance' }, { value: 'storage', label: 'Storage' }]} /></div>
       </HeaderBar>
@@ -35,7 +35,7 @@ function Apps() {
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 bg-surface text-xs text-dim"><tr className="border-b border-line [&>th]:px-4 [&>th]:py-2 [&>th]:font-normal"><th>App</th><th>Window</th><th className="text-right max-sm:hidden">Workspace</th><th className="text-right max-sm:hidden">Load time</th><th className="text-right">Open for</th></tr></thead>
+          <thead className="sticky top-0 bg-surface text-xs text-dim"><tr className="border-b border-line [&>th]:px-4 [&>th]:py-2 [&>th]:font-normal"><th>App</th><th>Window</th><th className="text-right max-sm:hidden" title="Elements on the page that belong to this window">Elements</th><th className="text-right max-sm:hidden">Load time</th><th className="text-right">Open for</th></tr></thead>
           <tbody>
             {windows.map((w) => {
               const app = getApp(w.appId)!;
@@ -44,7 +44,7 @@ function Apps() {
                 <tr key={w.id} aria-selected={w.id === selected} onClick={() => setSelected(w.id)} onDoubleClick={() => wmActions.focus(w.id)} className={cx('h-9 [&>td]:px-4', w.id === selected ? 'bg-accent-soft' : 'hover:bg-white/4')}>
                   <td><button type="button" className="flex items-center gap-2.5" onClick={() => setSelected(w.id)}><app.icon size={20} />{app.name}</button></td>
                   <td className="max-w-40 truncate text-dim">{w.title}</td>
-                  <td className="text-right tabular-nums max-sm:hidden">{w.workspace + 1}</td>
+                  <td className="text-right tabular-nums max-sm:hidden">{(document.querySelector(`[data-window="${w.id}"]`)?.getElementsByTagName('*').length ?? 0).toLocaleString()}</td>
                   <td className="text-right tabular-nums max-sm:hidden">{load === undefined ? '–' : `${Math.round(load)} ms`}</td>
                   <td className="text-right tabular-nums">{formatDuration(Math.max(0, now - w.openedAt))}</td>
                 </tr>
@@ -68,6 +68,7 @@ function Performance({ samples }: { samples: Sample[] }) {
     <div className="grid gap-6 p-5">
       <Graph title="Frame rate" value={last ? `${last.fps} fps` : 'Measuring'} note="Frames this tab drew in the last second" data={samples.map((s) => s.fps)} max={Math.max(60, ...samples.map((s) => s.fps))} top="fps" />
       <Graph title="Main thread held up" value={last ? `${last.busy.toFixed(0)}%` : 'Measuring'} note="Time lost to work that delayed frames" data={samples.map((s) => s.busy)} max={100} top="%" />
+      <Graph title="Virtual disk" value={last ? `${last.disk} /s` : 'Measuring'} note={`${vfs().stats.reads.toLocaleString()} reads and ${vfs().stats.writes.toLocaleString()} writes since startup`} data={samples.map((s) => s.disk)} max={Math.max(10, ...samples.map((s) => s.disk))} top="/s" />
       {last && (last.heap === null
         ? <p className="text-dim">This browser does not report memory use.</p>
         : <Graph title="JavaScript memory" value={formatBytes(last.heap)} note={`Limit ${formatBytes(last.heapLimit ?? 0)}. Browsers round this figure.`} data={samples.map((s) => (s.heap ?? 0) / 1e6)} max={Math.max(32, ...samples.map((s) => ((s.heap ?? 0) / 1e6) * 1.25))} top="MB" />)}

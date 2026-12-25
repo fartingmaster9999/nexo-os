@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { Component, Suspense, lazy, memo, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
 import type { AppManifest, AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
@@ -19,8 +19,11 @@ const lazyApp = (app: AppManifest) =>
     return module;
   });
 
-/** Loads one app and contains its failures: a crash takes down a window, never the desktop. */
-export function AppHost({ app, args }: { app: AppManifest; args: AppArgs }) {
+/**
+ * Loads one app and contains its failures: a crash takes down a window, never the desktop. Memoized,
+ * so that moving or resizing a window does not render the app inside it again.
+ */
+export const AppHost = memo(function AppHost({ app, args }: { app: AppManifest; args: AppArgs }) {
   const [attempt, setAttempt] = useState(0);
   // `attempt` is a deliberate dependency: retrying needs a fresh lazy component.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -32,7 +35,7 @@ export function AppHost({ app, args }: { app: AppManifest; args: AppArgs }) {
       </Suspense>
     </AppBoundary>
   );
-}
+});
 
 class AppBoundary extends Component<{ name: string; onRetry: () => void; children: ReactNode }, { error: unknown }> {
   override state = { error: null as unknown };

@@ -4,7 +4,9 @@ import type { AppProps } from '@/apps/types';
 import { errorText } from '@/fs/errors';
 import { basename } from '@/fs/path';
 import { assetOrigin, savingData } from '@/lib/delivery';
+import { MAX_VERSIONS } from '@/fs/vfs';
 import { formatBytes } from '@/lib/format';
+import { performAloud } from '@/shell/actions';
 import { SHORTCUTS } from '@/shell/shortcuts';
 import { exportHome, importHome } from '@/system/backup';
 import { downloadBytes } from '@/system/file-actions';
@@ -139,6 +141,7 @@ function AccessibilityPane() {
   );
 }
 
+const FILE_KEYS = [['Quick Look', 'Space'], ['Undo the last change to files', 'Ctrl+Z'], ['Redo', 'Ctrl+Shift+Z'], ['Rename', 'F2'], ['Move to trash', 'Delete'], ['Search this folder', 'Ctrl+F'], ['Show details', 'Ctrl+I']] as const;
 function KeyboardPane() {
   return (
     <>
@@ -147,6 +150,7 @@ function KeyboardPane() {
           <Row key={s.label} label={s.label}>{[s.keys, s.fullscreenKeys].filter(Boolean).map((k, i) => <span key={k} className="flex items-center gap-2">{i > 0 && <span className="text-xs text-faint">or</span>}<Keys combo={k!} /></span>)}</Row>
         ))}</Rows></Group>
       ))}
+      <Group title="Files and the desktop"><Rows>{FILE_KEYS.map(([label, keys]) => <Row key={label} label={label}><Keys combo={keys} /></Row>)}</Rows></Group>
       <p className="text-dim">Super and Alt+Tab work in full screen, in browsers that allow it (Chrome and Edge). Everywhere else your computer keeps them.</p>
     </>
   );
@@ -158,9 +162,13 @@ function StoragePane() {
   const [usage, setUsage] = useState<{ used: number; capacity: number } | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [note, setNote] = useState('');
+  const [history, setHistory] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const load = () => void vfs().usage().then(setUsage, () => undefined);
+    const load = () => {
+      void vfs().usage().then(setUsage, () => undefined);
+      void vfs().historySize().then(setHistory, () => undefined);
+    };
     load();
     void navigator.storage?.persisted?.().then(setPersisted, () => undefined);
     return vfs().watch(load);
@@ -180,6 +188,10 @@ function StoragePane() {
       notify({ title: 'Backup restored', body: `${added} files added${renamed ? `, ${renamed} under a new name because a different version was already here` : ''}.`, appId: 'settings' });
     } catch (e) { notify({ title: 'Could not restore', body: errorText(e), tone: 'error', appId: 'settings' }); }
   };
+  const forget = () => win.ask({
+    title: 'Clear all earlier versions?', body: 'Your files stay as they are now. What they held before will be gone for good.', confirm: 'Clear', tone: 'danger',
+    submit: async () => { await vfs().clearHistory(); setHistory(0); },
+  });
   const erase = () => win.ask({
     title: 'Erase NexoOS?', body: 'Every file, note and setting on this device will be permanently deleted, and NexoOS will restart as new in every open tab. Unsaved work is lost too. Export a backup first if you might want anything back.', confirm: 'Erase everything', tone: 'danger',
     submit: eraseEverything,
@@ -189,6 +201,8 @@ function StoragePane() {
       {usage && <Group><p className="flex"><span>Virtual disk</span><span className="ml-auto text-dim">{formatBytes(usage.used)} of {formatBytes(usage.capacity)}</span></p><div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full min-w-1 bg-accent" style={{ width: `${(usage.used / usage.capacity) * 100}%` }} /></div></Group>}
       <Rows>
         <Row label="Protect files from cleanup" note={note || (persisted ? 'Your browser has agreed not to clear NexoOS when space runs low' : 'Browsers may clear a site’s data when the disk is nearly full')}>{persisted ? <span className="flex items-center gap-1.5 text-ok"><Check size={15} />Protected</span> : <Button onClick={() => void protect()} disabled={!navigator.storage?.persist}>Protect</Button>}</Row>
+        <ToggleRow name="fileHistory" label="Keep earlier versions of files" note={`Up to ${MAX_VERSIONS} for each file. Right-click a file to see them`} />
+        <Row label="Earlier versions" note={history ? `They take up ${formatBytes(history)}` : 'None are kept at the moment'}><Button disabled={!history} onClick={() => void forget()}>Clear…</Button></Row>
         <Row label="Back up" note="Save your home folder to your computer as one file"><Button onClick={() => void backup()}>Export backup</Button></Row>
         <Row label="Restore" note="Adds files from a backup. Nothing already here is overwritten"><Button onClick={() => picker.current?.click()}>Choose file</Button></Row>
         <Row label="Erase everything" note="Delete all files and settings on this device"><Button tone="danger" onClick={() => void erase()}>Erase…</Button></Row>
@@ -204,6 +218,7 @@ function About() {
     <>
       <div className="flex items-center gap-5"><span className="grid size-20 place-items-center rounded-2xl bg-raised ring-1 ring-line"><NexoMark size={44} /></span><div><p className="text-xl font-semibold">NexoOS</p><p className="text-dim">A browser-native desktop by Nexo Labs</p></div></div>
       <dl className="divide-y divide-line border-y border-line">{facts.map(([k, v]) => <div key={k} className="flex py-2.5"><dt className="text-dim">{k}</dt><dd className="selectable ml-auto text-right">{v}</dd></div>)}</dl>
+      <Button className="justify-self-start" onClick={() => void performAloud('system.guide', {}, 'desktop')}>Open the getting started guide</Button>
       <p className="text-dim">NexoOS is a desktop environment, not an operating system kernel or a virtual machine. It runs inside your browser, sends none of your files anywhere, and has no access to the rest of your computer beyond files you choose to import.</p>
     </>
   );

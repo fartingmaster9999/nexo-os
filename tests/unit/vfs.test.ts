@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IndexedDbDriver } from '@/fs/idb-driver';
 import { MemoryDriver } from '@/fs/memory-driver';
 import * as path from '@/fs/path';
 import type { FsDriver } from '@/fs/types';
-import { VirtualFileSystem } from '@/fs/vfs';
+import { MAX_VERSIONS, VirtualFileSystem } from '@/fs/vfs';
 
 let counter = 0;
 const drivers: [string, () => Promise<FsDriver>][] = [
@@ -122,5 +122,107 @@ describe.each(drivers)('VFS on %s', (_name, make) => {
     await fs.trash('/home/nexo/Desktop/Deep/Report.md');
     await fs.writeText('/home/nexo/Desktop/Deep/report2.md', '');
     expect((await fs.search('REPORT')).map((e) => e.name)).toEqual(['report2.md']);
+  });
+  it('finds text inside files, and says where', async () => {
+    const dir = '/home/nexo/Desktop';
+    await fs.writeText(`${dir}/a.md`, 'first\n  the Needle is here  \nneedle');
+    await fs.writeText(`${dir}/.hidden.txt`, 'needle');
+    await fs.writeBytes(`${dir}/b.png`, new TextEncoder().encode('needle'));
+    expect((await fs.searchText('needle')).map((m) => [m.entry.path, m.line, m.text])).toEqual([[`${dir}/a.md`, 2, 'the Needle is here']]);
+    expect(await fs.searchText('needle', '/w')).toEqual([]);
+    const stop = new AbortController();
+    stop.abort();
+    expect(await fs.searchText('needle', undefined, { signal: stop.signal })).toEqual([]);
+  });
+});
+
+describe.each(drivers)('file history on %s', (_name, make) => {
+  let fs: VirtualFileSystem;
+  let now = 1_800_000_000_000;
+  const later = (ms: number) => { now += ms; };
+  const held = async (file: string) => Promise.all((await fs.versions(file)).map(async (v) => new TextDecoder().decode(await fs.readVersion(file, v.id))));
+  beforeEach(async () => {
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    fs = new VirtualFileSystem(await make(), 1000);
+    fs.history = true;
+    await fs.init();
+    await fs.mkdir('/w');
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps what a save replaced, at most once a minute', async () => {
+    for (const text of ['one', 'two', 'three', 'four']) { await fs.writeText('/w/a', text); later(25_000); }
+    expect(await held('/w/a')).toEqual(['one']);
+    later(60_000);
+    await fs.writeText('/w/a', 'five!');
+    expect(await held('/w/a')).toEqual(['four', 'one']);
+    later(60_000);
+    await fs.writeText('/w/a', 'five!'); // nothing changed
+    expect(await held('/w/a')).toHaveLength(2);
+  });
+  it('always keeps a file that is about to lose most of itself', async () => {
+    await fs.writeText('/w/a', 'a long and careful text');
+    later(1000);
+    await fs.writeText('/w/a', 'a long and careful text!');
+    later(1000);
+    await fs.writeText('/w/a', '');
+    expect((await held('/w/a'))[0]).toBe('a long and careful text!');
+  });
+  it('restores a version without losing the present one, and follows a renamed file', async () => {
+    await fs.writeText('/w/a', 'old');
+    later(90_000);
+    await fs.writeText('/w/a', 'new');
+    await fs.move('/w/a', '/w/b');
+    const [version] = await fs.versions('/w/b');
+    later(1000);
+    await fs.restoreVersion('/w/b', version!.id);
+    expect(await fs.readText('/w/b')).toBe('old');
+    expect(await held('/w/b')).toContain('new');
+    await fs.writeText('/w/other', 'x');
+    await expect(fs.readVersion('/w/other', version!.id)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.restoreVersion('/w/other', version!.id)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  it('counts towards the space used, never appears in a folder, and goes with the file', async () => {
+    await fs.writeText('/w/a', 'x'.repeat(100));
+    later(90_000);
+    await fs.writeText('/w/a', 'y'.repeat(60));
+    expect((await fs.usage()).used).toBe(160);
+    expect(await fs.historySize()).toBe(100);
+    expect((await fs.list('/w')).map((e) => e.name)).toEqual(['a']);
+    await fs.copy('/w/a', '/w/copy');
+    expect(await fs.versions('/w/copy')).toEqual([]);
+    await fs.remove('/w/copy');
+    await fs.remove('/w/a');
+    expect((await fs.usage()).used).toBe(0);
+  });
+  it('clears everything, and makes way when the disk is full', async () => {
+    await fs.writeText('/w/a', 'x'.repeat(400));
+    later(90_000);
+    await fs.writeText('/w/a', 'y'.repeat(500));
+    expect((await fs.usage()).used).toBe(900);
+    await fs.clearHistory();
+    expect((await fs.usage()).used).toBe(500);
+    later(90_000);
+    await fs.writeText('/w/a', 'z'.repeat(600)); // no room to keep the old one as well: the save matters more
+    expect(await fs.readText('/w/a')).toBe('z'.repeat(600));
+    expect((await fs.usage()).used).toBe(600);
+  });
+  it('never lets old versions stand in the way of new files', async () => {
+    await fs.writeText('/w/a', 'x'.repeat(400));
+    later(90_000);
+    await fs.writeText('/w/a', 'y'.repeat(500));
+    await fs.writeText('/w/b', 'z'.repeat(300)); // 1,200 in all, of which 400 is history
+    expect(await fs.readText('/w/b')).toHaveLength(300);
+    await fs.copy('/w/b', '/w/c').then(() => expect.unreachable(), (e) => expect(e.code).toBe('ENOSPC'));
+    const used = (await fs.usage()).used;
+    expect(used).toBeLessThanOrEqual(1000);
+    expect(used).toBe(800 + await fs.historySize());
+  });
+  it('keeps a limited number, recent ones closest together, and the first', async () => {
+    for (let i = 0; i <= MAX_VERSIONS + 15; i++) { await fs.writeText('/w/a', `v${i}`); later(90_000); }
+    const texts = await held('/w/a');
+    expect(texts).toHaveLength(MAX_VERSIONS);
+    expect(texts.at(-1)).toBe('v0');
+    expect(texts.slice(0, 3)).toEqual([MAX_VERSIONS + 14, MAX_VERSIONS + 13, MAX_VERSIONS + 12].map((n) => `v${n}`));
   });
 });

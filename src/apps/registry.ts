@@ -20,7 +20,7 @@ export const APPS: readonly AppManifest[] = [
     load: () => import('./terminal/TerminalApp'),
   },
   {
-    id: 'editor', name: 'Text Editor', description: 'Write and edit plain text', keywords: ['write', 'code', 'gedit', 'markdown'],
+    id: 'editor', name: 'Text Editor', description: 'Text, code and Markdown with a live preview', keywords: ['write', 'code', 'gedit', 'markdown'],
     icon: icons.EditorIcon, size: { width: 780, height: 580 }, minSize: { width: 380, height: 260 }, uniqueBy: 'path',
     opens: ['text/', 'application/json', 'application/xml'],
     load: () => import('./editor/EditorApp'),
@@ -36,7 +36,7 @@ export const APPS: readonly AppManifest[] = [
     load: () => import('./calculator/CalculatorApp'),
   },
   {
-    id: 'monitor', name: 'System Monitor', description: 'Running apps, frame time and storage', keywords: ['task manager', 'process', 'performance', 'memory', 'kill'],
+    id: 'monitor', name: 'System Monitor', description: 'Running apps, performance and storage', keywords: ['task manager', 'process', 'performance', 'memory', 'kill'],
     icon: icons.MonitorIcon, size: { width: 740, height: 540 }, minSize: { width: 380, height: 320 }, singleton: true,
     load: () => import('./monitor/MonitorApp'),
   },
@@ -46,8 +46,18 @@ export const APPS: readonly AppManifest[] = [
     load: () => import('./arcade/ArcadeApp'),
   },
   {
-    id: 'nexo-ai', name: 'Nexo AI', description: 'Preview: not connected yet', keywords: ['assistant', 'chat', 'model'],
-    icon: icons.NexoAiIcon, size: { width: 660, height: 520 }, minSize: { width: 340, height: 360 }, singleton: true,
+    id: 'clock', name: 'Clock', description: 'Timers, focus sessions, stopwatch and world time', keywords: ['timer', 'alarm', 'stopwatch', 'time', 'countdown', 'pomodoro'],
+    icon: icons.ClockIcon, size: { width: 520, height: 560 }, minSize: { width: 320, height: 380 }, singleton: true,
+    load: () => import('./clock/ClockApp'),
+  },
+  {
+    id: 'sketch', name: 'Sketch', description: 'Draw and annotate pictures', keywords: ['draw', 'paint', 'pencil', 'canvas'],
+    icon: icons.SketchIcon, size: { width: 900, height: 640 }, minSize: { width: 340, height: 360 }, uniqueBy: 'path',
+    load: () => import('./sketch/SketchApp'),
+  },
+  {
+    id: 'nexo-ai', name: 'Nexo AI', description: 'Say what you want done on this desktop', keywords: ['assistant', 'automate', 'routine', 'command'],
+    icon: icons.NexoAiIcon, size: { width: 640, height: 600 }, minSize: { width: 340, height: 360 }, singleton: true,
     load: () => import('./nexo-ai/NexoAiApp'),
   },
   {
@@ -60,6 +70,11 @@ export const APPS: readonly AppManifest[] = [
     icon: icons.ViewerIcon, size: { width: 760, height: 560 }, minSize: { width: 320, height: 260 }, uniqueBy: 'path', hidden: true,
     opens: ['image/'],
     load: () => import('./viewer/ViewerApp'),
+  },
+  {
+    id: 'guide', name: 'Guide', description: 'Set up NexoOS and learn your way around', keywords: [],
+    icon: icons.GuideIcon, size: { width: 680, height: 690 }, minSize: { width: 320, height: 360 }, singleton: true, hidden: true,
+    load: () => import('./guide/GuideApp'),
   },
 ];
 
@@ -74,7 +89,7 @@ export function appsFor(mime: string): AppManifest[] {
   return matches;
 }
 
-/** Launcher ranking: name prefix, word prefix, substring, then keywords. */
+/** Launcher ranking: name prefix, word prefix, keywords, then substring. */
 export function searchApps(query: string): AppManifest[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -82,8 +97,8 @@ export function searchApps(query: string): AppManifest[] {
     const name = app.name.toLowerCase();
     if (name.startsWith(q)) return 4;
     if (name.split(' ').some((w) => w.startsWith(q))) return 3;
-    if (name.includes(q)) return 2;
-    return app.keywords.some((k) => k.startsWith(q)) ? 1 : 0;
+    if (app.keywords.some((k) => k.startsWith(q))) return 2;
+    return name.includes(q) ? 1 : 0;
   };
   return APPS.filter((a) => !a.hidden).map((app) => ({ app, s: score(app) })).filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s).map((x) => x.app);

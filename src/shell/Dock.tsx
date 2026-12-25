@@ -1,11 +1,12 @@
 import { LayoutGrid, Pin, PinOff, Plus, X } from 'lucide-react';
 import { useEffect, useState, type DragEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { getApp } from '@/apps/registry';
 import type { AppManifest } from '@/apps/types';
 import { TRASH } from '@/fs/path';
 import { vfs, useDirectory } from '@/system/filesystem';
 import { launch } from '@/system/launch';
-import { notify } from '@/system/notifications';
+import { moveToTrash } from '@/system/file-actions';
 import { updateSettings, useSettings } from '@/system/settings';
 import { readDraggedPaths, hasDraggedPaths } from '@/system/drag';
 import { TrashIcon } from '@/ui/app-icons';
@@ -13,7 +14,6 @@ import { cx } from '@/ui/cx';
 import { ask, SHELL_SCOPE } from '@/ui/dialog';
 import { openMenu } from '@/ui/menu';
 import { useWm, wmActions } from '@/wm/store';
-import { errorText } from '@/fs/errors';
 import { shell, useShell } from './state';
 
 const DOCK_TYPE = 'application/x-nexo-dock';
@@ -47,7 +47,9 @@ function activate(app: AppManifest): void {
 export function Dock() {
   const settings = useSettings();
   const compact = useWm((s) => s.compact);
-  const windows = useWm((s) => s.windows);
+  // Only which windows exist, so that moving one does not draw the dock again.
+  const open = useWm(useShallow((s) => Object.values(s.windows).filter((w) => !w.closing).sort((a, b) => a.openedAt - b.openedAt).map((w) => w.id)));
+  const windows = open.map((id) => useWm.getState().windows[id]!).filter(Boolean);
   const focusedId = useWm((s) => s.focusedId);
   const appsOpen = useShell((s) => s.overview === 'apps');
   const overview = useShell((s) => s.overview !== 'closed');
@@ -60,7 +62,7 @@ export function Dock() {
   const shown = !autohide || revealed || overview;
   const size = compact ? 38 : settings.dockIconSize;
 
-  const running = [...new Set(Object.values(windows).filter((w) => !w.closing).sort((a, b) => a.openedAt - b.openedAt).map((w) => w.appId))];
+  const running = [...new Set(windows.map((w) => w.appId))];
   const pinned = settings.pinned.filter(getApp);
   const extra = running.filter((id) => !pinned.includes(id));
 
@@ -75,7 +77,7 @@ export function Dock() {
 
   const item = (id: string, isPinned: boolean) => {
     const app = getApp(id)!;
-    const mine = Object.values(windows).filter((w) => w.appId === id && !w.closing);
+    const mine = windows.filter((w) => w.appId === id);
     const active = mine.some((w) => w.id === focusedId);
     return (
       <DockButton key={id} label={app.name} bottom={bottom} active={active} windows={mine.length} dockApp={id}
@@ -86,7 +88,7 @@ export function Dock() {
         onClick={() => activate(app)}
         onAuxClick={(e) => { if (e.button === 1) launch(id); }}
         onContextMenu={(e) => openMenu(e, [
-          ...mine.map((w) => ({ label: w.title, checked: w.id === focusedId, run: () => { shell.closeOverview(); wmActions.focus(w.id); } })),
+          ...mine.map((w) => ({ label: useWm.getState().windows[w.id]?.title ?? app.name, checked: w.id === focusedId, run: () => { shell.closeOverview(); wmActions.focus(w.id); } })),
           'separator',
           !(app.singleton && mine.length) && { label: 'New window', icon: Plus, run: () => launch(id) },
           isPinned ? { label: 'Unpin from dock', icon: PinOff, run: () => setPinned(id, false) } : { label: 'Pin to dock', icon: Pin, run: () => setPinned(id, true) },
@@ -123,7 +125,7 @@ export function Dock() {
             onDragLeave={() => setOverTrash(false)}
             onDrop={(e) => {
               setOverTrash(false);
-              for (const path of readDraggedPaths(e)) vfs().trash(path).catch((error) => notify({ title: 'Could not move to trash', body: errorText(error), tone: 'error', appId: 'files' }));
+              void moveToTrash(readDraggedPaths(e));
             }}
             onContextMenu={(e) => openMenu(e, [
               { label: 'Open', run: () => launch('files', { path: TRASH }) },

@@ -145,6 +145,19 @@ describe('terminal line editing', () => {
     await keys('\x1b[B', '\x1b[B');
     expect(editor.line).toBe('dra');
   });
+  it('searches earlier commands with Ctrl+R', async () => {
+    const { screen, editor, lines, keys } = setup();
+    await keys(...'dra', '\x12', 'i');
+    expect(screen.text.trimEnd()).toBe('(search) i: first');
+    await keys('\x07'); // Ctrl+G gives up and returns to the draft
+    expect(editor.line).toBe('dra');
+    await keys('\x12', 's');
+    expect(screen.text).toContain('second');
+    await keys('\x12');
+    expect(screen.text).toContain('first');
+    await keys('\r');
+    expect(lines).toEqual(['first']);
+  });
   it('never runs pasted lines without Enter', async () => {
     const { editor, lines, keys } = setup();
     await keys('rm -rf x\nls\r\n');

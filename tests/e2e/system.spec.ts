@@ -19,6 +19,44 @@ test('every app passes automated accessibility checks', async ({ os }) => {
   }
 });
 
+test('apps without a place in the dock pass automated accessibility checks', async ({ os, page }) => {
+  for (const [name, id, tabs] of [['Clock', 'clock', ['Stopwatch', 'World']], ['Sketch', 'sketch', []], ['System Monitor', 'monitor', ['Performance', 'Storage']], ['Set up and learn', 'guide', []]] as [string, string, string[]][]) {
+    await page.keyboard.press('Control+Space');
+    await page.keyboard.type(name);
+    await page.getByRole('option', { name: new RegExp(`^${name}`) }).first().click();
+    const w = os.window(id);
+    await expect(w.getByRole('status', { name: /^Loading/ })).toHaveCount(0);
+    await audit(os, name);
+    for (const tab of tabs) { await w.getByRole('radio', { name: tab }).click(); await audit(os, `${name}, ${tab}`); }
+    await w.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(w).toHaveCount(0);
+  }
+});
+
+test('search results, Quick Look, history and Nexo AI pass automated accessibility checks', async ({ os, page }) => {
+  await page.keyboard.press('Control+Space');
+  await page.keyboard.type('welcome');
+  await expect(page.getByRole('option', { name: /Welcome\.md/ })).toBeVisible();
+  await audit(os, 'search');
+  await page.keyboard.press('Enter');
+  const editor = os.window('editor');
+  await editor.getByRole('button', { name: 'Preview' }).click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await audit(os, 'editor with preview and find');
+  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('group', { name: 'Desktop' }).getByRole('button', { name: 'Welcome.md' }).click();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('dialog', { name: /^Quick Look/ })).toContainText('Try this first');
+  await audit(os, 'quick look');
+  await page.keyboard.press('Escape');
+  const w = await os.launch('Nexo AI', 'nexo-ai');
+  await w.getByLabel('Ask Nexo AI').fill('turn on night light');
+  await page.keyboard.press('Enter');
+  await expect(w.getByRole('button', { name: 'Do it' })).toBeVisible();
+  await audit(os, 'a plan');
+  for (const tab of ['Routines', 'Activity']) { await w.getByRole('radio', { name: tab }).click(); await audit(os, `Nexo AI, ${tab}`); }
+});
+
 test('the shell passes automated accessibility checks', async ({ os, page }) => {
   await audit(os, 'desktop');
   await os.launch('Files', 'files');

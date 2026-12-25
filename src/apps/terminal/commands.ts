@@ -1,7 +1,7 @@
 import { FsError } from '@/fs/errors';
 import { basename, displayPath, join, resolve } from '@/fs/path';
 import type { FsEntry } from '@/fs/types';
-import type { VirtualFileSystem } from '@/fs/vfs';
+import type { FileVersion, VirtualFileSystem } from '@/fs/vfs';
 import { formatBytes } from '@/lib/format';
 import type { ShellIo } from './backend';
 import { globToRegExp } from './parse';
@@ -17,6 +17,7 @@ export interface Context {
   setCwd(path: string): void;
   env: Map<string, string>;
   history: string[];
+  script(text: string, args: string[], name: string): Promise<number>;
   stdin: string | null;
   /** True when output goes to the screen, so color and columns make sense. */
   tty: boolean;
@@ -134,6 +135,36 @@ async function slice(name: 'head' | 'tail', args: string[], ctx: Context): Promi
   if (picked.length) ctx.out(picked.join('\n') + '\n');
 }
 
+const version = (list: FileVersion[], given: string): FileVersion => {
+  const found = list[Number(given) - 1];
+  if (!found) throw new UsageError(`no version ${given}. "versions" lists them`);
+  return found;
+};
+
+/** Characters named by a set such as "a-z_". */
+const range = (set: string): string[] => [...set.replace(/(.)-(.)/gsu, (_, from: string, to: string) => {
+  let out = '';
+  for (let c = from.codePointAt(0)!; c <= Math.min(to.codePointAt(0)!, from.codePointAt(0)! + 1000); c++) out += String.fromCodePoint(c);
+  return out;
+})];
+
+/** Lines removed and added between two texts, from their longest common subsequence. */
+export function diff(a: string[], b: string[]): ['-' | '+', string][] {
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const [n, m] = [endA - start, endB - start];
+  if (n * m > 4_000_000) throw new UsageError('these files differ in too many places to compare here');
+  const longest = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) longest[i]![j] = a[start + i] === b[start + j] ? longest[i + 1]![j + 1]! + 1 : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!);
+  const out: ['-' | '+', string][] = [];
+  for (let i = 0, j = 0; i < n || j < m;) {
+    if (i < n && j < m && a[start + i] === b[start + j]) { i++; j++; } else if (i < n && (j === m || longest[i + 1]![j]! >= longest[i]![j + 1]!)) out.push(['-', a[start + i++]!]);
+    else out.push(['+', b[start + j++]!]);
+  }
+  return out;
+}
+
 export const COMMANDS: Record<string, CommandSpec> = {
   ls: {
     usage: 'ls [-la1h] [path...]', help: 'List folder contents', group: 'Files',
@@ -213,6 +244,42 @@ export const COMMANDS: Record<string, CommandSpec> = {
   },
   cp: { usage: 'cp [-rn] source... target', help: 'Copy files and folders', group: 'Files', run: (a, ctx) => place('cp', a, ctx) },
   mv: { usage: 'mv [-n] source... target', help: 'Move or rename', group: 'Files', run: (a, ctx) => place('mv', a, ctx) },
+  trash: {
+    usage: 'trash path...', help: 'Move to the trash, where it can be restored', group: 'Files',
+    run(args, ctx) {
+      need(args, 1, 'path');
+      return each(args, ctx, 'trash', async (path) => void (await ctx.fs.trash(path)));
+    },
+  },
+  versions: {
+    usage: 'versions file [number]', help: 'List earlier versions of a file, or print one', group: 'Files',
+    async run(args, ctx) {
+      need(args, 1, 'file name');
+      const path = resolve(ctx.cwd, args[0]!);
+      const list = await ctx.fs.versions(path);
+      if (args[1]) return ctx.out(new TextDecoder().decode(await ctx.fs.readVersion(path, version(list, args[1]).id)));
+      if (!list.length) return ctx.out('No earlier versions are kept of this file\n');
+      ctx.out(list.map((v, i) => `${ansi.cyan(String(i + 1).padStart(3))}  ${stamp(v.modifiedAt)}  ${formatBytes(v.size)}`).join('\n') + '\n');
+    },
+  },
+  restore: {
+    usage: 'restore file number', help: 'Bring back a version listed by "versions"', group: 'Files',
+    async run(args, ctx) {
+      need(args, 2, 'file name and version number');
+      const path = resolve(ctx.cwd, args[0]!);
+      await ctx.fs.restoreVersion(path, version(await ctx.fs.versions(path), args[1]!).id);
+    },
+  },
+  diff: {
+    usage: 'diff old new', help: 'Show the lines that differ between two files', group: 'Text',
+    async run(args, ctx) {
+      need(args, 2, 'two file names');
+      const [a, b] = await Promise.all(args.slice(0, 2).map(async (f) => lines(await ctx.fs.readText(resolve(ctx.cwd, f)))));
+      const changes = diff(a!, b!);
+      for (const [mark, text] of changes) ctx.out(`${ctx.tty ? (mark === '-' ? ansi.red : (s: string) => `\x1b[32m${s}\x1b[0m`)(`${mark} ${text}`) : `${mark} ${text}`}\n`);
+      return changes.length ? 1 : 0;
+    },
+  },
   find: {
     usage: 'find [folder] [-name pattern]', help: 'Walk a folder tree', group: 'Files',
     async run(args, ctx) {
@@ -340,6 +407,71 @@ export const COMMANDS: Record<string, CommandSpec> = {
     },
   },
 
+  uniq: {
+    usage: 'uniq [-cd] [file...]', help: 'Drop repeated lines that follow each other', group: 'Text',
+    async run(args, ctx) {
+      const { on, rest } = flags(args, 'cd');
+      const runs: [string, number][] = [];
+      for (const line of lines(await input(rest, ctx))) {
+        const last = runs.at(-1);
+        if (last?.[0] === line) last[1]++;
+        else runs.push([line, 1]);
+      }
+      for (const [line, count] of runs) if (!on.has('d') || count > 1) ctx.out(`${on.has('c') ? `${String(count).padStart(5)} ` : ''}${line}\n`);
+    },
+  },
+  cut: {
+    usage: 'cut [-d character] -f numbers [file...]', help: 'Pick columns, such as -d , -f 1,3', group: 'Text',
+    async run(args, ctx) {
+      let [by, fields] = ['\t', ''];
+      const files: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const m = /^-([df])(.*)$/s.exec(args[i]!);
+        if (!m) files.push(args[i]!);
+        else if (m[1] === 'd') by = m[2] || (args[++i] ?? '');
+        else fields = m[2] || (args[++i] ?? '');
+      }
+      if (!/^\d+(,\d+)*$/.test(fields)) throw new UsageError('-f needs column numbers, such as 1,3');
+      if (by.length !== 1) throw new UsageError('-d needs one character');
+      const wanted = fields.split(',').map((n) => Number(n) - 1);
+      for (const line of lines(await input(files, ctx))) {
+        const parts = line.split(by);
+        ctx.out(`${parts.length === 1 ? line : wanted.filter((n) => n in parts).map((n) => parts[n]).join(by)}\n`);
+      }
+    },
+  },
+  tr: {
+    usage: 'tr [-d] from [to]', help: 'Replace or delete characters, such as a-z A-Z', group: 'Text',
+    async run(args, ctx) {
+      const { on, rest } = flags(args, 'd');
+      need(rest, on.has('d') ? 1 : 2, 'characters');
+      const from = range(rest[0]!), to = range(rest[1] ?? '');
+      const text = await input([], ctx);
+      ctx.out([...text].map((c) => { const i = from.lastIndexOf(c); return i < 0 ? c : on.has('d') ? '' : (to[Math.min(i, to.length - 1)] ?? ''); }).join(''));
+    },
+  },
+  tee: {
+    usage: 'tee [-a] file...', help: 'Write to files and pass the text on', group: 'Text',
+    async run(args, ctx) {
+      const { on, rest } = flags(args, 'a');
+      const text = await input([], ctx);
+      const status = await each(rest, ctx, 'tee', (path) => ctx.fs.writeText(path, text, { append: on.has('a') }));
+      ctx.out(text);
+      return status;
+    },
+  },
+  seq: {
+    usage: 'seq [first] last', help: 'Count', group: 'Text',
+    run(args, ctx) {
+      const [first, last] = (args.length > 1 ? args : ['1', ...args]).map(Number);
+      if (!Number.isInteger(first) || !Number.isInteger(last)) throw new UsageError('needs whole numbers');
+      if (last! - first! >= 100_000) throw new UsageError('that is more than 100,000 lines');
+      let out = '';
+      for (let i = first!; i <= last!; i++) out += `${i}\n`;
+      ctx.out(out);
+    },
+  },
+
   help: {
     usage: 'help [command]', help: 'Show this list, or details for one command', group: 'Shell',
     run(args, ctx) {
@@ -350,7 +482,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       }
       const text = (['Files', 'Text', 'Shell', 'System'] as const).map((group) =>
         `${ansi.bold(group)}\n` + Object.entries(COMMANDS).filter(([, c]) => c.group === group).map(([name, c]) => `  ${ansi.cyan(name.padEnd(9))} ${c.help}`).join('\n')).join('\n\n');
-      ctx.out(`${text}\n\nAlso: pipes |, redirects > >> <, && || ;, globs * ? and $VARIABLES.\n${ansi.dim('This is a simulated shell on your NexoOS files. It cannot run real programs.')}\n`);
+      ctx.out(`${text}\n\nAlso: pipes |, redirects > >> <, && || ;, globs * ? and $VARIABLES.\nKeys: Tab completes, ↑ recalls, Ctrl+R searches earlier commands.\n${ansi.dim('This is a simulated shell on your NexoOS files. It cannot run real programs.')}\n`);
     },
   },
   clear: { usage: 'clear', help: 'Clear the screen', group: 'Shell', run: (_a, ctx) => ctx.io.clear() },
@@ -367,10 +499,83 @@ export const COMMANDS: Record<string, CommandSpec> = {
       }
     },
   },
+  sh: {
+    usage: 'sh file [arguments...]', help: 'Run the commands in a file, with $1, $2… as its arguments', group: 'Shell',
+    async run(args, ctx) {
+      need(args, 1, 'file name');
+      return ctx.script(await ctx.fs.readText(resolve(ctx.cwd, args[0]!)), args.slice(1), args[0]!);
+    },
+  },
+  which: {
+    usage: 'which command...', help: 'Say whether a command exists', group: 'Shell',
+    run(args, ctx) {
+      need(args, 1, 'command name');
+      let status = 0;
+      for (const name of args) {
+        if (Object.hasOwn(COMMANDS, name)) ctx.out(`${name}: built into nexosh\n`);
+        else { ctx.err(`which: no ${name}`); status = 1; }
+      }
+      return status;
+    },
+  },
+  sleep: {
+    usage: 'sleep seconds', help: 'Wait', group: 'Shell',
+    async run(args, ctx) {
+      const seconds = Number(args[0]);
+      if (!args[0] || !(seconds >= 0 && seconds <= 3600)) throw new UsageError('needs a number of seconds, up to 3600');
+      const { signal } = ctx.io;
+      signal.throwIfAborted();
+      await new Promise<void>((done, stop) => {
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); done(); }, seconds * 1000);
+        const abort = () => { clearTimeout(timer); stop(signal.reason as Error); };
+        signal.addEventListener('abort', abort, { once: true });
+      });
+    },
+  },
   true: { usage: 'true', help: 'Succeed', group: 'Shell', run: () => 0 },
   false: { usage: 'false', help: 'Fail', group: 'Shell', run: () => 1 },
   exit: { usage: 'exit', help: 'Close this terminal', group: 'Shell', run: (_a, ctx) => ctx.io.exit() },
 
+  nexo: {
+    usage: 'nexo [action] [name=value...]', help: 'Control the desktop: windows, settings, timers, routines', group: 'System',
+    async run(args, ctx) {
+      const { desktop } = ctx.io;
+      if (!desktop) throw new UsageError('there is no desktop here');
+      const all = desktop.actions();
+      const [name, ...given] = args;
+      if (!name) {
+        const width = Math.max(...all.map((a) => a.name.length)) + 2;
+        ctx.out(all.map((a) => `${ctx.tty ? ansi.cyan(a.name.padEnd(width)) : a.name.padEnd(width)}${a.description}`).join('\n') + '\n');
+        if (ctx.tty) ctx.out(ansi.dim('\nTry: nexo window.tile zone=left    or: nexo help timer.start\n'));
+        return 0;
+      }
+      const find = (id: string) => {
+        const action = all.find((a) => a.name === id);
+        if (!action) throw new UsageError(`no action called ${id}`);
+        return action;
+      };
+      if (name === 'help') {
+        need(given, 1, 'action name');
+        const { description, input_schema: { properties, required } } = find(given[0]!);
+        const rows = Object.entries(properties).map(([key, p]) => `  ${key}${required.includes(key) ? '' : ' (optional)'}: ${p.description}${p.enum ? `. One of ${p.enum.join(', ')}` : ''}`);
+        return ctx.out(`${description}\n${rows.join('\n')}${rows.length ? '\n' : ''}`);
+      }
+      const { properties } = find(name).input_schema;
+      const values: Record<string, string | number | boolean> = {};
+      for (const arg of given) {
+        const at = arg.indexOf('=');
+        if (at < 1) throw new UsageError(`expected name=value, not ${arg}`);
+        const key = arg.slice(0, at), text = arg.slice(at + 1);
+        const type = Object.hasOwn(properties, key) ? properties[key]!.type : '';
+        // Paths may be given the way every other command takes them.
+        values[key] = type === 'number' ? Number(text) : type === 'boolean' ? /^(on|yes|true|1)$/i.test(text) : key === 'path' || key === 'folder' ? resolve(ctx.cwd, text) : text;
+      }
+      const { ok, text } = await desktop.perform(name, values);
+      if (ok) ctx.out(`${text}\n`);
+      else ctx.err(`nexo: ${text}`);
+      return ok ? 0 : 1;
+    },
+  },
   date: { usage: 'date', help: 'Show the date and time', group: 'System', run: (_a, ctx) => ctx.out(new Date().toString() + '\n') },
   whoami: { usage: 'whoami', help: 'Show the current user', group: 'System', run: (_a, ctx) => ctx.out(`${ctx.env.get('USER')}\n`) },
   uname: { usage: 'uname', help: 'Show what this system is', group: 'System', run: (_a, ctx) => ctx.out(`NexoOS ${__NEXO_VERSION__} (browser-native, simulated shell, no kernel)\n`) },
